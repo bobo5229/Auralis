@@ -4,6 +4,7 @@ import {
   resolveWholeLyricsStart,
   resolveWholeLyricsWindow,
   resolveWholeLyricsMotionDuration,
+  resolveWholeLyricsFit,
 } from './wholeLineLyricsLayout'
 
 const lines = ['第一句', '', '第二句', '第三句', '', '第四句', '第五句'].map((text, index) => ({
@@ -13,6 +14,45 @@ const lines = ['第一句', '', '第二句', '第三句', '', '第四句', '第�
 }))
 
 describe('whole-line fullscreen lyrics', () => {
+  const fitOptions = {
+    startIndex: 0, currentIndex: 1, anchorTop: 4, viewportHeight: 500,
+    firstInkOffset: 6, activeScale: 1,
+  }
+
+  it('keeps natural size when the required sentences fit', () => {
+    const metrics = [{ offset: 0, height: 40 }, { offset: 70, height: 40 }]
+    const result = resolveWholeLyricsFit(metrics, fitOptions)
+    expect(result.fit).toBe(1)
+    expect(result.layout).toEqual(resolveWholeLyricsWindow(metrics, 0, 1, 4, 500, 6))
+  })
+
+  it('fits oversized history without an extra shrink at a floating-point boundary', () => {
+    const metrics = [{ offset: 0, height: 100 }, { offset: 110, height: 100 }, { offset: 220, height: 140 }]
+    const result = resolveWholeLyricsFit(metrics, {
+      ...fitOptions, currentIndex: 2, anchorTop: 10, viewportHeight: 200, firstInkOffset: 0,
+    })
+    expect(result.fit).toBeCloseTo(186 / 360)
+    expect(result.layout.requiredHeight).toBeCloseTo(186)
+    expect(result.layout.endIndex).toBe(2)
+  })
+
+  it('preserves the opening focal center while fitting long history', () => {
+    const metrics = [{ offset: 0, height: 180 }, { offset: 210, height: 90 }]
+    const result = resolveWholeLyricsFit(metrics, { ...fitOptions, openingFocalCenter: 150 })
+    expect(result.fit).toBeCloseTo(130 / 249)
+    expect(210 * result.fit + result.layout.offset + 90 * result.fit / 2).toBeCloseTo(150)
+    expect(result.layout.anchorTop).toBeCloseTo(20)
+  })
+
+  it('includes a visible prelude in the opening fit', () => {
+    const metrics = [{ offset: 0, height: 180 }, { offset: 210, height: 90 }]
+    const result = resolveWholeLyricsFit(metrics, {
+      ...fitOptions, openingFocalCenter: 150, preludeTop: -40,
+    })
+    expect(result.fit).toBeCloseTo(130 / 295)
+    expect(-40 * result.fit + result.layout.offset).toBeCloseTo(20)
+  })
+
   it('uses 360ms for the first sentence, countdown and the next nonblank sentence', () => {
     expect(resolveWholeLyricsMotionDuration(lines, -1, 0)).toBe(360)
     expect(resolveWholeLyricsMotionDuration(lines, -1, -1)).toBe(360)

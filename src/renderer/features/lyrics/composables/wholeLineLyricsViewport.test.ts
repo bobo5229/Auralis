@@ -236,6 +236,17 @@ describe('whole-sentence motion lifecycle', () => {
     expect(Number(trackStyle.custom.get('--fullscreen-whole-fit-scale'))).toBeLessThan(previousFit)
   })
 
+  it('measures row geometry only at natural size and after the final fit', () => {
+    const { controller, nodes, materials, active, container, trackStyle } = setup()
+    active.value = 4
+    container.clientHeight = 200
+    materials.forEach((material) => { material.offsetHeight = 96 })
+    const reads = nodes.map((node) => vi.spyOn(node, 'getBoundingClientRect'))
+    controller.update('auto', true)
+    expect(Number(trackStyle.custom.get('--fullscreen-whole-fit-scale'))).toBeLessThan(1)
+    expect(reads.every((read) => read.mock.calls.length === 2)).toBe(true)
+  })
+
   it('calibrates opening immediately, then moves and changes paint together for 360ms', () => {
     const { nodes, runs, change } = setup()
     expect(runs).toHaveLength(0)

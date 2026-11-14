@@ -385,7 +385,7 @@ function track(id: number): PlaybackTrack {
 }
 
 afterEach(() => {
-  windowHarness?.dispatch('beforeunload')
+  windowHarness?.dispatch('pagehide')
   gaplessEnabled = false
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -552,12 +552,40 @@ describe('usePlayback foreground request state', () => {
     const playback = await loadPlayback()
     const request = playback.playTrackFromQueue([track(1)], 1)
 
-    windowHarness.dispatch('beforeunload')
+    windowHarness.dispatch('pagehide')
     expect(playback.isPlaybackPending.value).toBe(false)
 
     url.resolve({ url: 'audio://1' })
     await request
     expect(playback.isPlaybackPending.value).toBe(false)
+  })
+
+  it('keeps playback and its shutdown handshake alive when navigation is cancelled', async () => {
+    const unsubscribeShutdown = vi.fn()
+    let prepareShutdown: (() => void) | undefined
+    vi.mocked(api.app.onPrepareShutdown).mockImplementation((listener) => {
+      prepareShutdown = listener
+      return unsubscribeShutdown
+    })
+    const url = deferred<{ url: string }>()
+    vi.mocked(api.playback.getAudioUrl).mockReturnValueOnce(url.promise)
+    const playback = await loadPlayback()
+    const request = playback.playTrackFromQueue([track(1)], 1)
+
+    windowHarness.dispatch('beforeunload')
+    expect(playback.isPlaybackPending.value).toBe(true)
+    expect(unsubscribeShutdown).not.toHaveBeenCalled()
+
+    url.resolve({ url: 'audio://1' })
+    await request
+    expect(playback.state.isPlaying).toBe(true)
+    expect(prepareShutdown).toBeDefined()
+    prepareShutdown!()
+    await flushPromises()
+    expect(api.app.shutdownReady).toHaveBeenCalledExactlyOnceWith({ ok: true })
+
+    windowHarness.dispatch('pagehide')
+    expect(unsubscribeShutdown).toHaveBeenCalledOnce()
   })
 })
 

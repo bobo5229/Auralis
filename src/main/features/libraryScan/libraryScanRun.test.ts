@@ -77,6 +77,15 @@ function knownFile(filePath: string): LibraryScanWorkerInput['knownFiles'][numbe
   }
 }
 
+function checkedFile(filePath: string) {
+  return {
+    ...knownFile(filePath),
+    artworkCheckedFingerprint: JSON.stringify([100, 100, 1, 1, 1]),
+    embeddedArtworkCacheKey: currentKey,
+    artworkCacheKey: currentKey,
+  }
+}
+
 function missing(): Error {
   return Object.assign(new Error('missing'), { code: 'ENOENT' })
 }
@@ -425,6 +434,140 @@ describe('scan orchestration boundaries', () => {
     expect(messages.some((message) => message.type === 'tracks')).toBe(false)
     expect(messages.some((message) => message.type === 'trackLyrics')).toBe(false)
     expect(harness.writeArtwork).not.toHaveBeenCalled()
+  })
+})
+
+describe('scan read strategy and consistency boundaries', () => {
+  type KnownFile = LibraryScanWorkerInput['knownFiles'][number]
+  const filePath = join(rootPath, 'song.flac')
+  const audioStatCalls = () => harness.stat.mock.calls.filter(([path]) => path === filePath).length
+
+  function reader(known: KnownFile | null = checkedFile(filePath)) {
+    const failure = vi.fn()
+    const artwork = new LibraryScanArtwork('C:\\IsolatedCache')
+    return {
+      failure,
+      artwork,
+      reader: new LibraryScanTrackReader(known ? [known] : [], artwork, failure),
+    }
+  }
+
+  function strategyFile(strategy: string): KnownFile {
+    const file = checkedFile(filePath)
+    return {
+      ...file,
+      requiresFullMetadataRead: strategy === 'full',
+      metadataCheckedMtimeMs: strategy === 'tags' ? null : file.metadataCheckedMtimeMs,
+      lyricsCheckedMtimeMs: strategy === 'backfill' ? null : file.lyricsCheckedMtimeMs,
+    }
+  }
+
+  it('skips a fully checked file without parsing or a second audio stat', async () => {
+    const f = reader()
+    expect(await f.reader.read(filePath)).toEqual({ kind: 'skip' })
+    expect(harness.parseFile).not.toHaveBeenCalled()
+    expect(audioStatCalls()).toBe(1)
+    expect(f.failure).not.toHaveBeenCalled()
+  })
+
+  it.each(['new', 'missing fingerprint', 'changed size', 'changed mtime', 'changed ctime', 'recovery'])(
+    'fully reads a file with %s instead of taking a text-only path', async (scenario) => {
+      let known: KnownFile | null = checkedFile(filePath)
+      if (scenario === 'new') known = null
+      else if (scenario === 'missing fingerprint') known.fileFingerprint = null
+      else if (scenario === 'changed size') known.fileSize = 99
+      else if (scenario === 'changed mtime') known.fileMtimeMs = 99
+      else if (scenario === 'changed ctime') known.fileFingerprint = { ...known.fileFingerprint!, ctimeMs: 2 }
+      else known.requiresFullMetadataRead = true
+      const f = reader(known)
+      expect(await f.reader.read(filePath)).toMatchObject({ kind: 'track' })
+      expect(harness.parseFile).toHaveBeenCalledExactlyOnceWith(filePath, { duration: true })
+      expect(audioStatCalls()).toBe(2)
+      expect(f.failure).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([null, 'obsolete-parser'])(
+    'backfills tags for parser version %s without overwriting technical metadata', async (version) => {
+      const f = reader({ ...checkedFile(filePath), metadataParserVersion: version })
+      const result = await f.reader.read(filePath)
+      expect(result).toMatchObject({ kind: 'tags', lyricsPatch: null })
+      expect(result.kind === 'tags' && result.patch).not.toHaveProperty('durationSeconds')
+      expect(harness.parseFile).toHaveBeenCalledExactlyOnceWith(filePath, { duration: false, skipCovers: true })
+      expect(audioStatCalls()).toBe(2)
+      expect(f.failure).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['full', 'tags', 'backfill'])(
+    'rejects an audio change during %s and retries using the untouched known record', async (strategy) => {
+      const known = strategyFile(strategy)
+      const original = structuredClone(known)
+      const f = reader(known)
+      const statFile = harness.stat.getMockImplementation()!
+      harness.parseFile.mockImplementationOnce(async () => {
+        harness.stat.mockImplementation(async (path: string) => {
+          const value = await statFile(path)
+          return path === filePath ? { ...value, ctimeMs: 2 } : value
+        })
+        return metadata
+      })
+      expect(await f.reader.read(filePath)).toEqual({ kind: 'skip' })
+      expect(f.failure).toHaveBeenCalledExactlyOnceWith(filePath, 'Audio file changed while metadata was being read')
+      expect(known).toEqual(original)
+      harness.stat.mockImplementation(statFile)
+      expect(await f.reader.read(filePath)).toMatchObject({
+        kind: strategy === 'full' ? 'track' : strategy === 'tags' ? 'tags' : 'patches',
+      })
+      expect(harness.parseFile).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it.each(['full', 'tags', 'backfill'])(
+    'checks directory artwork before the final audio fingerprint after %s', async (strategy) => {
+      const f = reader({ ...strategyFile(strategy), artworkCheckedFingerprint: null })
+      vi.spyOn(f.artwork, 'readArtwork').mockResolvedValue({
+        artworkCacheKey: currentKey,
+        directoryArtworkFingerprint: 'stale-directory-snapshot',
+      })
+      expect(await f.reader.read(filePath)).toEqual({ kind: 'skip' })
+      expect(f.failure).toHaveBeenCalledExactlyOnceWith(filePath, 'Directory artwork changed while being read')
+      expect(audioStatCalls()).toBe(1)
+    },
+  )
+
+  it('falls back to artwork backfill when a directory fingerprint probe fails', async () => {
+    const f = reader({ ...checkedFile(filePath), embeddedArtworkCacheKey: null })
+    vi.spyOn(f.artwork, 'getDirectoryFingerprint').mockRejectedValue(new Error('Probe failed'))
+    expect(await f.reader.read(filePath)).toMatchObject({ kind: 'patches' })
+    expect(harness.parseFile).toHaveBeenCalledExactlyOnceWith(filePath, { duration: false, skipCovers: false })
+    expect(f.failure).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('uses a cached new track only when its full fingerprint matches: %s', async (matches) => {
+    const initial = await reader(null).reader.read(filePath)
+    if (initial.kind !== 'track') throw new Error('Expected a complete cache fixture')
+    const cached = matches ? initial.track : {
+      ...initial.track,
+      fileFingerprint: { ...initial.track.fileFingerprint, ino: 2 },
+    }
+    harness.parseFile.mockClear()
+    harness.stat.mockClear()
+    const failure = vi.fn()
+    const findCached = vi.fn(() => cached)
+    const f = new LibraryScanTrackReader([], new LibraryScanArtwork('C:\\IsolatedCache'), failure, findCached)
+    const result = await f.read(filePath)
+    expect(result.kind).toBe('track')
+    expect(findCached).toHaveBeenCalledExactlyOnceWith(filePath)
+    if (matches) {
+      expect(result.kind === 'track' && result.track).toBe(cached)
+      expect(harness.parseFile).not.toHaveBeenCalled()
+      expect(audioStatCalls()).toBe(1)
+    } else {
+      expect(harness.parseFile).toHaveBeenCalledExactlyOnceWith(filePath, { duration: true })
+      expect(audioStatCalls()).toBe(2)
+    }
+    expect(failure).not.toHaveBeenCalled()
   })
 })
 

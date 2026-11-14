@@ -59,8 +59,11 @@ export async function runMetadataReadOnlySmokeChecks(window: BrowserWindow): Pro
     context(scroll)
     await until('lyrics menu focus', () => document.querySelector('#normal-lyrics-context-menu')?.contains(document.activeElement))
     const menu = document.querySelector('#normal-lyrics-context-menu')
-    if (menu.querySelectorAll('button').length !== 1 || menu.querySelector('[role="separator"]'))
-      throw new Error('Lyrics editing action or separator remains')
+    if (menu.querySelectorAll('button').length !== 2 ||
+        !menu.querySelector('[data-testid="lyrics-script-toggle"]') ||
+        !menu.querySelector('[data-testid="lyrics-blur-toggle"]') ||
+        menu.querySelector('[role="separator"]'))
+      throw new Error('Lyrics menu must contain only script and blur actions')
     press('Enter')
     await until('traditional lyrics and focus', () => scroll.textContent.includes('繁體歌詞') && document.activeElement === scroll)
     context(scroll)

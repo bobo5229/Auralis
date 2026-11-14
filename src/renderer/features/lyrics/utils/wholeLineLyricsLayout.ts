@@ -68,3 +68,68 @@ export function resolveWholeLyricsWindow(
   }
   return { offset, endIndex, requiredHeight, anchorTop: actualAnchorTop }
 }
+
+export interface WholeLyricsFitOptions {
+  startIndex: number
+  currentIndex: number
+  anchorTop: number
+  viewportHeight: number
+  firstInkOffset: number
+  activeScale: number
+  openingFocalCenter?: number
+  preludeTop?: number
+}
+
+/** Resolve already scaled browser metrics, retaining the glyph's original ink inset. */
+export function resolveWholeLyricsFittedWindow(
+  metrics: readonly WholeLyricMetric[],
+  fit: number,
+  options: WholeLyricsFitOptions,
+) {
+  const { startIndex, currentIndex, anchorTop, viewportHeight, firstInkOffset, activeScale } = options
+  return resolveWholeLyricsWindow(
+    metrics, startIndex, currentIndex, anchorTop, viewportHeight,
+    firstInkOffset * fit * (startIndex === currentIndex ? 1 : 1 / activeScale),
+    options.openingFocalCenter,
+  )
+}
+
+function fitRatio(
+  layout: ReturnType<typeof resolveWholeLyricsWindow>,
+  fit: number,
+  options: WholeLyricsFitOptions,
+): number {
+  const { openingFocalCenter, viewportHeight, anchorTop, preludeTop } = options
+  if (openingFocalCenter === undefined)
+    return layout.requiredHeight > 0
+      ? (viewportHeight - layout.anchorTop - WHOLE_LYRIC_SHADOW_GAP) / layout.requiredHeight
+      : 1
+  const top = preludeTop === undefined ? layout.anchorTop : preludeTop * fit + layout.offset
+  const head = openingFocalCenter - top
+  const tail = layout.anchorTop + layout.requiredHeight - openingFocalCenter
+  return Math.min(
+    head > 0 ? (openingFocalCenter - anchorTop - WHOLE_LYRIC_OPENING_GAP) / head : 1,
+    tail > 0 ? (viewportHeight - WHOLE_LYRIC_SHADOW_GAP - openingFocalCenter) / tail : 1,
+  )
+}
+
+/** Solve in memory so the DOM is measured only before and after fitting. */
+export function resolveWholeLyricsFit(
+  naturalMetrics: readonly WholeLyricMetric[],
+  options: WholeLyricsFitOptions,
+) {
+  let fit = 1
+  let layout = { offset: 0, endIndex: -1, requiredHeight: 0, anchorTop: options.anchorTop }
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const metrics = naturalMetrics.map(({ offset, height }) => ({
+      offset: offset * fit,
+      height: height * fit,
+    }))
+    layout = resolveWholeLyricsFittedWindow(metrics, fit, options)
+    const ratio = fitRatio(layout, fit, options)
+    // Floating-point residue at a solved boundary must not cause another 10% shrink.
+    if (ratio >= 1 - 1e-6 || ratio <= 0 || attempt === 15) break
+    fit *= Math.min(0.9, ratio)
+  }
+  return { fit, layout }
+}

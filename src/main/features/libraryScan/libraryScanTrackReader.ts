@@ -40,6 +40,36 @@ export type ReadTrackResult =
     }
   | { kind: 'skip' }
 
+interface ScanReadChecks {
+  knownFile: KnownTrackFile | undefined
+  fileUnchanged: boolean
+  metadataChecked: boolean
+  artworkChecked: boolean
+  lyricsChecked: boolean
+}
+type ScanReadPlan =
+  | { kind: 'skip' }
+  | { kind: 'full' }
+  | {
+      kind: 'tags' | 'backfill'
+      knownFile: KnownTrackFile
+      needsLyricsBackfill: boolean
+      needsArtworkBackfill: boolean
+    }
+
+function selectReadPlan(checks: ScanReadChecks): ScanReadPlan {
+  const { knownFile, fileUnchanged, metadataChecked, artworkChecked, lyricsChecked } = checks
+  // Historical recovery needs the complete parser even when the file is unchanged.
+  if (!knownFile || !fileUnchanged || knownFile.requiresFullMetadataRead) return { kind: 'full' }
+  if (metadataChecked && artworkChecked && lyricsChecked) return { kind: 'skip' }
+  return {
+    kind: metadataChecked ? 'backfill' : 'tags',
+    knownFile,
+    needsLyricsBackfill: !lyricsChecked,
+    needsArtworkBackfill: !artworkChecked,
+  }
+}
+
 export class LibraryScanTrackReader {
   private readonly findKnownFile: (filePath: string) => KnownTrackFile | undefined
 
@@ -57,119 +87,98 @@ export class LibraryScanTrackReader {
   }
 
   async read(filePath: string): Promise<ReadTrackResult> {
-    let fileSize: number
-    let fileMtimeMs: number
     let fileStat: Stats
-
     try {
       fileStat = await stat(filePath)
-      fileSize = Number(fileStat.size)
-      fileMtimeMs = Number(fileStat.mtimeMs)
     } catch (statError) {
-      // File disappeared between readdir and stat — single-file failure, not fatal
+      // File disappeared between readdir and stat — single-file failure, not fatal.
       this.onFailure(
         filePath,
         statError instanceof Error ? statError.message : 'Unable to stat file',
       )
       return { kind: 'skip' }
     }
-
     const knownFile = this.findKnownFile(filePath)
     if (!knownFile) {
       const cached = this.findCachedTrack?.(filePath)
       if (cached && hasSameScanFileFingerprint(fileStat, cached.fileFingerprint))
         return { kind: 'track', track: cached }
     }
-    // Size/mtime alone cannot prove legacy technical metadata is current.
-    // Establish a missing baseline through a full read, never text-only backfill.
-    const fileUnchanged =
-      knownFile &&
-      knownFile.fileFingerprint &&
-      knownFile.fileSize === fileSize &&
-      knownFile.fileMtimeMs === fileMtimeMs &&
-      hasSameScanFileFingerprint(fileStat, knownFile.fileFingerprint)
-    const requiresFullMetadataRead = Boolean(knownFile?.requiresFullMetadataRead)
-    const metadataChecked =
-      knownFile?.metadataCheckedMtimeMs !== null &&
-      knownFile?.metadataCheckedMtimeMs === fileMtimeMs &&
-      knownFile.metadataParserVersion === getMetadataParserVersion(filePath)
-    const needsMetadataBackfill = Boolean(fileUnchanged && knownFile && !metadataChecked)
-    let artworkChecked =
-      knownFile?.artworkCheckedFingerprint ===
-      encodeScanFileFingerprint(scanFileFingerprint(fileStat))
-    if (artworkChecked && !knownFile?.embeddedArtworkCacheKey) {
-      try {
-        artworkChecked =
-          knownFile?.directoryArtworkFingerprint ===
-          (await this.artwork.getDirectoryFingerprint(filePath))
-      } catch {
-        artworkChecked = false
-      }
-    }
-
     try {
-      const lyricsChecked =
-        knownFile?.lyricsCheckedMtimeMs === fileMtimeMs &&
-        sameLyricsSidecarFingerprint(
-          knownFile.lyricsSidecarFingerprint,
-          await getLyricsSidecarFingerprint(filePath),
-        )
-      const needsLyricsBackfill = Boolean(fileUnchanged && !lyricsChecked)
-
-      // Audio and sidecar fingerprints are independent. Old rows without a
-      // sidecar fingerprint get one lyrics backfill before the fast path applies.
-      if (
-        fileUnchanged &&
-        artworkChecked &&
-        !needsLyricsBackfill &&
-        !needsMetadataBackfill &&
-        !requiresFullMetadataRead
-      ) {
-        return { kind: 'skip' }
-      }
-
-      // Historical recovery needs the complete parser even when the file is unchanged.
-      if (!fileUnchanged || requiresFullMetadataRead) {
-        const result = await this.readFullTrack(filePath, fileStat)
-        await this.assertArtworkUnchanged(filePath, result)
-        await this.assertUnchanged(filePath, fileStat)
-        return result
-      }
-
-      if (needsMetadataBackfill && knownFile) {
-        const result = await this.readUnchangedTags(
-          filePath,
-          fileStat,
-          knownFile,
-          needsLyricsBackfill,
-          !artworkChecked,
-        )
-        await this.assertArtworkUnchanged(filePath, result)
-        await this.assertUnchanged(filePath, fileStat)
-        return result
-      }
-
-      if (fileUnchanged) {
-        const result = await this.readBackfill(
-          filePath,
-          fileStat,
-          knownFile,
-          needsLyricsBackfill,
-          !artworkChecked,
-        )
-        await this.assertArtworkUnchanged(filePath, result)
-        await this.assertUnchanged(filePath, fileStat)
-        return result
-      }
+      const plan = selectReadPlan(await this.collectReadChecks(filePath, fileStat, knownFile))
+      if (plan.kind === 'skip') return { kind: 'skip' }
+      const result = await this.executeReadPlan(filePath, fileStat, plan)
+      await this.assertArtworkUnchanged(filePath, result)
+      await this.assertUnchanged(filePath, fileStat)
+      return result
     } catch (error) {
       this.onFailure(filePath, error instanceof Error ? error.message : 'Unable to parse metadata')
-
-      // Never persist a failed read as checked metadata, including for new files.
-      // Leaving the stored fingerprint untouched guarantees a full retry next scan.
+      // Leave failed reads unchecked so a later scan retries the required work.
       return { kind: 'skip' }
     }
+  }
 
-    return { kind: 'skip' }
+  private async collectReadChecks(
+    filePath: string,
+    fileStat: Stats,
+    knownFile: KnownTrackFile | undefined,
+  ): Promise<ScanReadChecks> {
+    // Size/mtime alone cannot establish a baseline for legacy technical metadata.
+    const fileUnchanged = Boolean(
+      knownFile?.fileFingerprint &&
+      knownFile.fileSize === Number(fileStat.size) &&
+      knownFile.fileMtimeMs === Number(fileStat.mtimeMs) &&
+      hasSameScanFileFingerprint(fileStat, knownFile.fileFingerprint),
+    )
+    const metadataChecked = Boolean(
+      knownFile &&
+      knownFile.metadataCheckedMtimeMs !== null &&
+      knownFile.metadataCheckedMtimeMs === Number(fileStat.mtimeMs) &&
+      knownFile.metadataParserVersion === getMetadataParserVersion(filePath),
+    )
+    const artworkChecked = await this.hasCheckedArtwork(filePath, fileStat, knownFile)
+    // Sidecar fingerprints are independent; legacy rows require one backfill.
+    const lyricsChecked = Boolean(
+      knownFile?.lyricsCheckedMtimeMs === Number(fileStat.mtimeMs) &&
+      sameLyricsSidecarFingerprint(
+        knownFile.lyricsSidecarFingerprint,
+        await getLyricsSidecarFingerprint(filePath),
+      ),
+    )
+    return { knownFile, fileUnchanged, metadataChecked, artworkChecked, lyricsChecked }
+  }
+
+  private async hasCheckedArtwork(
+    filePath: string,
+    fileStat: Stats,
+    knownFile: KnownTrackFile | undefined,
+  ): Promise<boolean> {
+    const checked =
+      knownFile?.artworkCheckedFingerprint ===
+      encodeScanFileFingerprint(scanFileFingerprint(fileStat))
+    if (!checked || knownFile?.embeddedArtworkCacheKey) return checked
+    try {
+      return (
+        knownFile?.directoryArtworkFingerprint ===
+        (await this.artwork.getDirectoryFingerprint(filePath))
+      )
+    } catch {
+      return false
+    }
+  }
+
+  private executeReadPlan(
+    filePath: string,
+    fileStat: Stats,
+    plan: Exclude<ScanReadPlan, { kind: 'skip' }>,
+  ): Promise<ReadTrackResult> {
+    if (plan.kind === 'full') return this.readFullTrack(filePath, fileStat)
+    const { knownFile, needsLyricsBackfill, needsArtworkBackfill } = plan
+    if (plan.kind === 'tags')
+      return this.readUnchangedTags(
+        filePath, fileStat, knownFile, needsLyricsBackfill, needsArtworkBackfill,
+      )
+    return this.readBackfill(filePath, fileStat, knownFile, needsLyricsBackfill, needsArtworkBackfill)
   }
 
   private async assertUnchanged(filePath: string, expected: ScanFileFingerprint): Promise<void> {

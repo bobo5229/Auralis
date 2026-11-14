@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
-import { PlaybackSpectrumService } from './playbackSpectrumService'
+import { PlaybackSpectrumService, type SpectrumSource } from './playbackSpectrumService'
 import type { PlaybackSpectrumFrame, SpectrumSubscription } from '@shared/types/playbackSpectrum'
 
 const executable = resolve('resources/audio/ffmpeg.exe')
@@ -65,14 +65,14 @@ afterAll(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
-function create() {
+function create(resolveTrack = async (trackId: number) => join(directory, `${trackId}.wav`)) {
   const frames: PlaybackSpectrumFrame[] = [],
     warnings: unknown[] = []
   const leases = new Set<string>()
   let id = 0
   const service = new PlaybackSpectrumService({
     ffmpegPath: executable,
-    resolveTrack: async (trackId) => join(directory, `${trackId}.wav`),
+    resolveTrack,
     emit: (frame) => frames.push(frame),
     warn: (error) => warnings.push(error),
     coordinator: {
@@ -97,9 +97,9 @@ function create() {
     currentTime: 0.7,
     isPlaying: true,
   }
-  async function send(patch: Partial<SpectrumSubscription> = {}) {
+  async function send(patch: Partial<SpectrumSubscription> = {}, native: SpectrumSource | null = null) {
     request = { ...request, ...patch, revision: ++revision }
-    return service.subscribe(request)
+    return service.subscribe(request, native)
   }
   async function run(position: number, duration = 650) {
     const started = performance.now()
@@ -114,7 +114,60 @@ function create() {
   return { service, frames, warnings, leases, send, run }
 }
 
+function deferredPath() {
+  let resolve!: (path: string) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<string>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
 describe('timestamped playback spectrum using real FFmpeg', () => {
+  it('ignores late fallback resolution after native playback takes over', async () => {
+    const pending = deferredPath()
+    const { service, send, warnings } = create(() => pending.promise)
+    const old = send()
+    await send({ currentTime: 0.9 }, {
+      trackId: 1, path: join(directory, '1.wav'), currentTime: 0.9,
+      isPlaying: true, timelineOffset: 0,
+    })
+    await vi.waitFor(() => expect(service.diagnostics.decoderStarts).toBe(1))
+    const nativePid = service.decoderPid
+    pending.resolve(join(directory, '2.wav'))
+    expect(await old).toEqual({ accepted: false })
+    expect(service.decoderPid).toBe(nativePid)
+    expect(service.diagnostics.decoderStarts).toBe(1)
+    expect(warnings).toEqual([])
+  })
+
+  it('adopts the latest position after a slow deduplicated path resolution', async () => {
+    const pending = deferredPath()
+    const resolveTrack = vi.fn(() => pending.promise)
+    const { service, send, frames } = create(resolveTrack)
+    const old = send()
+    await send({ currentTime: 3 })
+    expect(resolveTrack).toHaveBeenCalledOnce()
+    pending.resolve(join(directory, '1.wav'))
+    expect(await old).toEqual({ accepted: true })
+    await vi.waitFor(() => expect(frames.some(frame => frame.status === 'ready')).toBe(true))
+    expect(frames.find(frame => frame.status === 'ready')!.currentTime).toBeGreaterThanOrEqual(3)
+    expect(service.diagnostics.decoderStarts).toBe(1)
+  })
+
+  it('ignores a late resolution error after the subscription has been disabled', async () => {
+    const pending = deferredPath()
+    const { service, send, frames, warnings } = create(() => pending.promise)
+    const old = send()
+    await send({ enabled: false })
+    pending.reject(new Error('Late lookup failure'))
+    expect(await old).toEqual({ accepted: true })
+    expect(frames.some(frame => frame.status === 'unavailable')).toBe(false)
+    expect(warnings).toEqual([])
+    expect(service.diagnostics.decoderStarts).toBe(0)
+  })
+
   it('does not lose phase-opposed stereo music when analyzing its frequency content', async () => {
     const { send, run } = create()
     await send({ trackId: 3, currentTime: 0.7 })

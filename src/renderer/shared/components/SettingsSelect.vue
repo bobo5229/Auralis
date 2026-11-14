@@ -40,6 +40,16 @@ const selectedIndex = computed(() =>
 )
 let disclosure: HTMLDetailsElement | null = null
 
+function focus(options?: FocusOptions): void {
+  trigger.value?.focus(options)
+}
+
+function hasFocus(): boolean {
+  return Boolean(trigger.value && document.activeElement === trigger.value)
+}
+
+defineExpose({ focus, hasFocus })
+
 function close(): void {
   open.value = false
 }
@@ -94,7 +104,7 @@ function select(index: number): void {
   if (!option || option.disabled || props.disabled) return
   emit('update:modelValue', option.value)
   close()
-  trigger.value?.focus({ preventScroll: true })
+  focus({ preventScroll: true })
 }
 
 function onPointerDown(): void {
@@ -205,7 +215,7 @@ watch(
   <button
     :id="id"
     ref="trigger"
-    v-tooltip="showValueTitle ? options[selectedIndex]?.label : ''"
+    v-tooltip="showValueTitle && !open ? options[selectedIndex]?.label : ''"
     type="button"
     role="combobox"
     class="settings-select"

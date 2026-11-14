@@ -13,7 +13,8 @@ export async function runSidebarSmokeChecks(window: BrowserWindow): Promise<void
           if (predicate()) return
           await new Promise((resolve) => setTimeout(resolve, 20))
         }
-        throw new Error('Sidebar smoke timed out: ' + description)
+        throw new Error('Sidebar smoke timed out: ' + description +
+          '; route=' + window.location.hash + '; focus=' + document.activeElement?.outerHTML.slice(0,240))
       }
       const visible = (element) => Boolean(element && element.getClientRects().length &&
         getComputedStyle(element).visibility !== 'hidden')
@@ -35,22 +36,33 @@ export async function runSidebarSmokeChecks(window: BrowserWindow): Promise<void
       press('Escape')
       await until('create trigger focus returns', () => !document.querySelector('#sidebar-create-menu') && document.activeElement === createButton)
 
-      const recent = document.querySelector('.app-sidebar [aria-keyshortcuts="ContextMenu Shift+F10"]')
-      recent.focus()
-      press('ContextMenu')
-      await until('recent menu focus and position', () => {
-        const menu = document.querySelector('#sidebar-recent-added-context-menu')
-        return visible(menu) && menu.contains(document.activeElement)
+      const previousHash = window.location.hash
+      const recent = document.querySelector('.app-sidebar a[href^="#/recent-added"]')
+      if (!recent) throw new Error('Recent additions navigation is missing')
+      recent.click()
+      await until('recent range control', () => {
+        const control = document.getElementById('journal-range')
+        return visible(control) && !control.disabled
       })
-      document.querySelector('#sidebar-recent-added-context-menu button').click()
-      await until('recent range slider focus', () => document.activeElement?.matches('#sidebar-recent-added-range-selector input[type="range"]'))
-      const slider = document.activeElement
-      slider.value = '1'
-      slider.dispatchEvent(new Event('input', { bubbles: true }))
-      slider.dispatchEvent(new Event('change', { bubbles: true }))
+      const range = document.getElementById('journal-range')
+      range.focus()
+      press('ArrowDown')
+      await until('recent range menu opens', () => visible(document.getElementById('journal-range-menu')))
+      press('Home')
+      press('ArrowDown')
+      press('Enter')
+      await until('recent range selection updates the route', () =>
+        new URLSearchParams(window.location.hash.split('?')[1]).get('range') === '30' &&
+        document.activeElement === range && !document.getElementById('journal-range-menu'))
       await until('recent range navigation target updates', () => recent.getAttribute('href').includes('range=30'))
+      press('ArrowDown')
+      await until('recent range menu reopens', () => visible(document.getElementById('journal-range-menu')))
       press('Escape')
-      await until('recent trigger focus returns', () => !document.querySelector('#sidebar-recent-added-context-menu') && document.activeElement === recent)
+      await until('recent range Escape preserves focus', () =>
+        !document.getElementById('journal-range-menu') && document.activeElement === range)
+      window.location.hash = previousHash
+      await until('previous page returns', () => window.location.hash === previousHash &&
+        !document.getElementById('journal-range'))
 
       const playlist = await window.auralis.playlists.create()
       const rowSelector = '[data-sidebar-playlist-key="playlist:' + playlist.id + '"]'

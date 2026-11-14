@@ -6,7 +6,9 @@ import {
   resolveWholeLyricsMotionDuration,
   resolveWholeLyricsStart,
   resolveWholeLyricsWindow,
-  WHOLE_LYRIC_OPENING_GAP,
+  resolveWholeLyricsFit,
+  resolveWholeLyricsFittedWindow,
+  type WholeLyricsFitOptions,
   WHOLE_LYRIC_SHADOW_GAP,
 } from '../utils/wholeLineLyricsLayout'
 
@@ -22,6 +24,24 @@ interface Options {
   focalRatio: number
   activeScale: number
   requestMoreLines?: () => boolean
+}
+
+interface LineMeasurement {
+  key: string
+  height: number
+  inkOffset?: number
+}
+interface WholeLyricsRows {
+  elements: HTMLElement[]
+  materials: HTMLElement[]
+  indices: number[]
+}
+interface WholeLyricsLayout {
+  start: number
+  currentIndex: number
+  prelude: HTMLElement | null
+  scales: number[]
+  layout: ReturnType<typeof resolveWholeLyricsWindow>
 }
 
 interface Paint extends Keyframe {
@@ -102,7 +122,7 @@ export function createWholeLineLyricsViewport(options: Options) {
   let layoutKey = ''
   let generation = 0
   let expandingWindow = false
-  let measurements = new WeakMap<LyricLine, { key: string; height: number; inkOffset?: number }>()
+  let measurements = new WeakMap<LyricLine, LineMeasurement>()
   const animations = new Set<Animation>()
   let transitionEasing = getLyricsScrollEasing(options.scrollPreset?.value)
 
@@ -190,69 +210,23 @@ export function createWholeLineLyricsViewport(options: Options) {
       .catch(() => undefined)
   }
 
-  function update(behavior: ScrollBehavior, force = false): void {
-    const container = options.scrollRef.value
-    const nextTrack = options.trackRef.value
-    const lines = options.lines?.value
-    if (!container || !nextTrack || !lines) return
-    if (track && track !== nextTrack) clear()
-    const elements = Array.from(nextTrack.querySelectorAll<HTMLElement>('[data-lyric-index]'))
-    const indices = elements.map((line) => Number(line.dataset.lyricIndex))
-    const rect = container.getBoundingClientRect()
-    const artwork = options.artworkRef?.value?.getBoundingClientRect()
-    const anchorTop =
-      artwork && rect.left >= artwork.right ? artwork.top - rect.top : WHOLE_LYRIC_SHADOW_GAP
-    const key = [
-      rect.width,
-      container.clientHeight,
-      anchorTop,
-      options.activeIndex.value,
-      options.showPrelude.value,
-      options.reducedMotion?.value,
-      indices[0],
-      indices.at(-1),
-    ].join('|')
-    // ResizeObserver also reports our own final row heights. It must not restart a transition.
-    if (!force && track === nextTrack && linesIdentity === lines && layoutKey === key) {
-      pending = null
-      return
-    }
-    const previous = pending ?? capture()
-    pending = null
-    transitionEasing = getLyricsScrollEasing(options.scrollPreset?.value)
-    const duration = resolveWholeLyricsMotionDuration(
-      lines,
-      previousIndex,
-      options.activeIndex.value,
-      behavior === 'auto' ||
-        options.reducedMotion?.value ||
-        linesIdentity !== lines ||
-        !track ||
-        expandingWindow,
-    )
-    expandingWindow = false
-    cancel()
-    const token = generation
-    track = nextTrack
-    linesIdentity = lines
-    layoutKey = key
-    previousIndex = options.activeIndex.value
-    container.scrollTop = 0
-    const materials = elements.map(
-      (line) => line.querySelector<HTMLElement>('.fullscreen-player-lyric-material')!,
-    )
-    if (!materials.length) return
+  function measureRows(
+    { materials, indices }: WholeLyricsRows,
+    lines: readonly LyricLine[],
+    width: number,
+    force: boolean,
+  ): LineMeasurement[] {
     if (force) measurements = new WeakMap()
     const font = getComputedStyle(materials[0])
     const measurementKey = [
-      rect.width,
+      width,
       font.fontSize,
       font.fontFamily,
       font.fontWeight,
       font.lineHeight,
       font.letterSpacing,
     ].join('|')
-    const measured = materials.map((material, index) => {
+    return materials.map((material, index) => {
       const lyric = lines[indices[index]]
       const key = `${measurementKey}|${lyric.text}`
       const cached = measurements.get(lyric)
@@ -265,29 +239,36 @@ export function createWholeLineLyricsViewport(options: Options) {
       measurements.set(lyric, value)
       return value
     })
+  }
+
+  function layoutRows(
+    layoutTrack: HTMLElement,
+    { elements, materials, indices }: WholeLyricsRows,
+    lines: readonly LyricLine[],
+    measured: LineMeasurement[],
+    anchorTop: number,
+    viewportHeight: number,
+  ): WholeLyricsLayout | null {
     const heights = measured.map((value) => value.height)
-    const prelude = track.querySelector<HTMLElement>('[data-lyric-prelude]')
+    const prelude = layoutTrack.querySelector<HTMLElement>('[data-lyric-prelude]')
     const start = indices.indexOf(resolveWholeLyricsStart(lines, options.activeIndex.value))
     const currentIndex = indices.indexOf(options.activeIndex.value)
     const first = elements[start]
-    if (!first) return
+    if (!first) return null
     if (measured[start].inkOffset === undefined) {
       const scale = readScale(materials[start])
       measured[start].inkOffset = firstInkOffset(first, scale) / scale
     }
     const opening = isWholeLyricsOpening(lines, options.activeIndex.value)
-    const viewportHeight = container.clientHeight
     const focalCenter = viewportHeight * options.focalRatio
     let fit = 1
     let scales: number[] = []
-    let layout = { offset: 0, endIndex: -1, requiredHeight: 0, anchorTop }
     elements.forEach((line) => {
       line.style.transform = 'none'
     })
     const preludeFontSize = prelude
       ? parseFloat(getComputedStyle(first).fontSize) * options.activeScale
       : 0
-    const layoutTrack: HTMLElement = nextTrack
     function applyFit(): void {
       layoutTrack.style.setProperty('--fullscreen-whole-fit-scale', String(fit))
       scales = elements.map(
@@ -311,51 +292,37 @@ export function createWholeLineLyricsViewport(options: Options) {
     applyFit()
     const naturalMetrics = readMetrics()
     const preludeTop = prelude
-      ? prelude.getBoundingClientRect().top - track.getBoundingClientRect().top
+      ? prelude.getBoundingClientRect().top - layoutTrack.getBoundingClientRect().top
       : 0
-    const resolveLayout = (metrics: typeof naturalMetrics) =>
-      resolveWholeLyricsWindow(
-        metrics,
-        start,
-        currentIndex,
-        anchorTop,
-        viewportHeight,
-        measured[start].inkOffset! * fit * (start === currentIndex ? 1 : 1 / options.activeScale),
-        opening ? focalCenter : undefined,
-      )
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const metrics = naturalMetrics.map(({ offset, height }) => ({
-        offset: offset * fit,
-        height: height * fit,
-      }))
-      layout = resolveLayout(metrics)
-      let ratio: number
-      if (opening) {
-        const top =
-          options.showPrelude.value && prelude ? preludeTop * fit + layout.offset : layout.anchorTop
-        const head = focalCenter - top
-        const tail = layout.anchorTop + layout.requiredHeight - focalCenter
-        ratio = Math.min(
-          head > 0 ? (focalCenter - anchorTop - WHOLE_LYRIC_OPENING_GAP) / head : 1,
-          tail > 0 ? (viewportHeight - WHOLE_LYRIC_SHADOW_GAP - focalCenter) / tail : 1,
-        )
-      } else {
-        ratio =
-          layout.requiredHeight > 0
-            ? (viewportHeight - layout.anchorTop - WHOLE_LYRIC_SHADOW_GAP) / layout.requiredHeight
-            : 1
-      }
-      // A solved boundary can round to 0.9999999999999998. Do not turn that
-      // floating-point residue into another visible 10% reduction.
-      if (ratio >= 1 - 1e-6 || ratio <= 0 || attempt === 15) break
-      fit *= Math.min(0.9, ratio)
+    const fitOptions: WholeLyricsFitOptions = {
+      startIndex: start,
+      currentIndex,
+      anchorTop,
+      viewportHeight,
+      firstInkOffset: measured[start].inkOffset!,
+      activeScale: options.activeScale,
+      openingFocalCenter: opening ? focalCenter : undefined,
+      preludeTop: options.showPrelude.value && prelude ? preludeTop : undefined,
     }
+    const fitted = resolveWholeLyricsFit(naturalMetrics, fitOptions)
+    fit = fitted.fit
+    let layout = fitted.layout
     if (fit !== 1) {
       applyFit()
       // Use the browser's final subpixel rounding for visibility and anchoring.
-      layout = resolveLayout(readMetrics())
+      layout = resolveWholeLyricsFittedWindow(readMetrics(), fit, fitOptions)
     }
-    track.style.transform = `translate3d(0, ${layout.offset}px, 0)`
+    return { start, currentIndex, prelude, scales, layout }
+  }
+
+  function animateRows(
+    { elements, materials }: WholeLyricsRows,
+    { start, currentIndex, prelude, scales, layout }: WholeLyricsLayout,
+    rect: DOMRect,
+    previous: Map<HTMLElement, Pose>,
+    duration: number,
+    token: number,
+  ): void {
     const main: Promise<void>[] = []
     const incoming: number[] = []
     const targets = materials.map((material) => material.getBoundingClientRect())
@@ -478,6 +445,71 @@ export function createWholeLineLyricsViewport(options: Options) {
         }
       })
     })
+  }
+
+  function readWindow(container: HTMLElement, nextTrack: HTMLElement) {
+    const elements = Array.from(nextTrack.querySelectorAll<HTMLElement>('[data-lyric-index]'))
+    const indices = elements.map((line) => Number(line.dataset.lyricIndex))
+    const rect = container.getBoundingClientRect()
+    const artwork = options.artworkRef?.value?.getBoundingClientRect()
+    const anchorTop =
+      artwork && rect.left >= artwork.right ? artwork.top - rect.top : WHOLE_LYRIC_SHADOW_GAP
+    const key = [
+      rect.width,
+      container.clientHeight,
+      anchorTop,
+      options.activeIndex.value,
+      options.showPrelude.value,
+      options.reducedMotion?.value,
+      indices[0],
+      indices.at(-1),
+    ].join('|')
+    return { elements, indices, rect, anchorTop, key }
+  }
+
+  function update(behavior: ScrollBehavior, force = false): void {
+    const container = options.scrollRef.value
+    const nextTrack = options.trackRef.value
+    const lines = options.lines?.value
+    if (!container || !nextTrack || !lines) return
+    if (track && track !== nextTrack) clear()
+    const { elements, indices, rect, anchorTop, key } = readWindow(container, nextTrack)
+    // ResizeObserver also reports our own final row heights. It must not restart a transition.
+    if (!force && track === nextTrack && linesIdentity === lines && layoutKey === key) {
+      pending = null
+      return
+    }
+    const previous = pending ?? capture()
+    pending = null
+    transitionEasing = getLyricsScrollEasing(options.scrollPreset?.value)
+    const duration = resolveWholeLyricsMotionDuration(
+      lines,
+      previousIndex,
+      options.activeIndex.value,
+      behavior === 'auto' ||
+        options.reducedMotion?.value ||
+        linesIdentity !== lines ||
+        !track ||
+        expandingWindow,
+    )
+    expandingWindow = false
+    cancel()
+    const token = generation
+    track = nextTrack
+    linesIdentity = lines
+    layoutKey = key
+    previousIndex = options.activeIndex.value
+    container.scrollTop = 0
+    const materials = elements.map(
+      (line) => line.querySelector<HTMLElement>('.fullscreen-player-lyric-material')!,
+    )
+    if (!materials.length) return
+    const rows = { elements, materials, indices }
+    const measured = measureRows(rows, lines, rect.width, force)
+    const view = layoutRows(nextTrack, rows, lines, measured, anchorTop, container.clientHeight)
+    if (!view) return
+    track.style.transform = `translate3d(0, ${view.layout.offset}px, 0)`
+    animateRows(rows, view, rect, previous, duration, token)
   }
 
   return { beforeChange, update, clear }

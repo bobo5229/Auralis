@@ -69,10 +69,21 @@ const {
   invalid,
   failed,
   pending,
-  select: selectRange,
+  select: updateRange,
   apply,
   cancel,
 } = useRecentAddedRange(route, router)
+const rangeControl = ref<InstanceType<typeof SettingsSelect> | null>(null)
+async function selectRange(value: string): Promise<void> {
+  const control = rangeControl.value
+  const restoreFocus = control?.hasFocus()
+  await updateRange(value)
+  await nextTick()
+  if (
+    restoreFocus && route.name === 'recent-added' && rangeControl.value === control &&
+    document.activeElement === document.body
+  ) control?.focus({ preventScroll: true })
+}
 const rangeInput = ref<HTMLInputElement | null>(null)
 watch(editing, async (value) => {
   if (value) {
@@ -81,12 +92,12 @@ watch(editing, async (value) => {
     rangeInput.value?.select()
   } else if (route.name === 'recent-added') {
     await nextTick()
-    document.getElementById('journal-range')?.focus()
+    rangeControl.value?.focus()
   }
 })
 function cancelRange(): void {
   cancel()
-  document.getElementById('journal-range')?.focus()
+  rangeControl.value?.focus()
 }
 const filter = ref<JournalFilter>('all')
 const filters = computed(() => [
@@ -298,6 +309,7 @@ function playAlbum(album: AlbumSummary): void {
           <span id="journal-range-label">{{ t('sidebar.recentAddedRange') }}</span
           ><SettingsSelect
             id="journal-range"
+            ref="rangeControl"
             labelledby="journal-range-label"
             :model-value="editing ? 'custom' : String(range)"
             :disabled="pending"

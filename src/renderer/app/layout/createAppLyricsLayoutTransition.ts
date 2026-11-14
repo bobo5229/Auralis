@@ -34,6 +34,21 @@ interface AppLyricsLayoutTransitionOptions {
   prepareForDisplay(): Promise<void> | undefined
 }
 
+interface AlbumTransitionStart {
+  from: number
+  opacity: number
+  panelRect: DOMRect | undefined
+  translation: number
+  islandRect: DOMRect | null
+}
+interface AlbumTransitionSession {
+  ticket: LyricsAlbumTransitionTicket
+  participant: AlbumLayoutTransitionParticipant
+  start: AlbumTransitionStart
+  animatesSidebar: boolean
+  translatesPlayerBar: boolean
+}
+
 export function createAppLyricsLayoutTransition({
   state,
   shellRef,
@@ -57,20 +72,16 @@ export function createAppLyricsLayoutTransition({
   const playerBar = createPlayerBarLayoutTransition(shellRef)
   const lyricsAlbumTransition = createLyricsAlbumTransitionCoordinator()
   const sidebarLayoutTransition = createSidebarLayoutTransition()
-  let activeAlbumTransitionTicket: LyricsAlbumTransitionTicket | null = null
-  let stopAlbumTransitionAnimation: (() => void) | null = null
+  let activeAlbumTransition: AlbumTransitionSession | null = null
   let lyricsVisualProgress = initialLyricsActive ? 1 : 0
   let lyricsPanelTravelPx = 0
   let activeLyricsPanel: HTMLElement | null = null
-  let activeLyricsContent: HTMLElement | null = null
   let stopLyricsAnimation: (() => void) | null = null
   let genericLyricsTransitionRevision = 0
   let isGenericLyricsTransitioning = false
-  let activeAlbumParticipant: AlbumLayoutTransitionParticipant | null = null
   function clearPlayerBarTransition(): void {
     playerBar.clear()
     activeLyricsPanel = null
-    activeLyricsContent = null
   }
   function beginLyricsResize(): void {
     isLyricsResizing.value = true
@@ -154,7 +165,7 @@ export function createAppLyricsLayoutTransition({
   }
 
   function removeTransitionPointerListener(): void {
-    document.removeEventListener('pointerdown', onTransitionPointerDown, true)
+    document.removeEventListener('pointerdown', onTransitionPointerDown, { capture: true })
     document.removeEventListener('click', onTransitionClick)
   }
 
@@ -176,313 +187,217 @@ export function createAppLyricsLayoutTransition({
     }
   }
 
-  async function finishAlbumLyricsTransition(ticket: LyricsAlbumTransitionTicket): Promise<void> {
-    if (!lyricsAlbumTransition.isCurrent(ticket)) return
-    stopAlbumTransitionAnimation = null
-    cancelLyricsAnimation()
-    const expanded = ticket.to >= 0.5
-    const panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null
-    setLyricsVisualProgress(ticket.to)
-    setLyricsTargetState(expanded)
+  function clearTransitionVisuals(): void {
     sidebarLayoutTransition.clear()
     clearPlayerBarTransition()
     removeTransitionPointerListener()
-    resetLyricsPanelPosition(panel)
-    const participant = activeAlbumParticipant
-    if (participant) await participant.finishLyricsLayoutTransition(ticket.revision)
+    resetLyricsPanelPosition(
+      shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null,
+    )
+  }
+
+  function cancelAlbumTransition(): void {
+    const session = activeAlbumTransition
+    if (!session) return
+    lyricsAlbumTransition.cancel()
+    session.participant.cancelLyricsLayoutTransition(session.ticket.revision)
+    activeAlbumTransition = null
+  }
+
+  async function finishAlbumLyricsTransition(session: AlbumTransitionSession): Promise<void> {
+    const { ticket, participant } = session
+    if (!lyricsAlbumTransition.isCurrent(ticket)) return
+    cancelLyricsAnimation()
+    setLyricsVisualProgress(ticket.to)
+    setLyricsTargetState(ticket.to >= 0.5)
+    clearTransitionVisuals()
+    await participant.finishLyricsLayoutTransition(ticket.revision)
     if (!lyricsAlbumTransition.complete(ticket)) return
-    activeAlbumTransitionTicket = null
-    activeAlbumParticipant = null
+    activeAlbumTransition = null
     isAlbumLayoutTransitioning.value = false
     isLyricsResizing.value = false
     isGenericLyricsTransitioning = false
-    stopLyricsAnimation = null
+  }
+
+  function captureAlbumTransitionStart(): AlbumTransitionStart {
+    // Read painted geometry before cancelling compositor animations on reversal.
+    const panelRect = activeLyricsPanel?.getBoundingClientRect()
+    const style = activeLyricsPanel ? getComputedStyle(activeLyricsPanel) : null
+    const translation = style ? new DOMMatrixReadOnly(style.transform).m41 : 0
+    return {
+      from:
+        panelRect && panelRect.width > 0
+          ? Math.max(0, Math.min(1, 1 - translation / panelRect.width))
+          : lyricsVisualProgress,
+      opacity: style ? Number(style.opacity) : shouldMountLyrics.value ? 1 : 0,
+      panelRect,
+      translation,
+      islandRect: playerBar.getIsland()?.getBoundingClientRect() ?? null,
+    }
+  }
+
+  function prepareAlbumPanel(expanded: boolean, start: AlbumTransitionStart): void {
+    const panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel')
+    if (!panel) return
+    const painted = start.panelRect ?? panel.getBoundingClientRect()
+    if (expanded) {
+      resetLyricsPanelPosition(panel)
+      panel.style.visibility = 'hidden'
+    } else if (painted.width > 0) {
+      panel.style.visibility = 'hidden'
+      panel.style.removeProperty('transform')
+      positionLyricsPanel(
+        panel,
+        new DOMRect(painted.left - start.translation, painted.top, painted.width, painted.height),
+      )
+    }
+  }
+
+  function prepareAlbumLayout(session: AlbumTransitionSession, sidebarRail?: boolean): boolean {
+    const { ticket, participant, start, animatesSidebar, translatesPlayerBar } = session
+    activeLyricsPanel = null
+    isLyricsResizing.value = true
+    isAlbumLayoutTransitioning.value = true
+    playerBar.prepare(start.islandRect, translatesPlayerBar)
+    if (animatesSidebar) {
+      const sidebar = shellRef.value?.querySelector<HTMLElement>('.app-sidebar')
+      if (sidebar) sidebarLayoutTransition.prepare(sidebar)
+    }
+    const expanded = ticket.to === 1
+    prepareAlbumPanel(expanded, start)
+    if (expanded) {
+      shouldMountLyrics.value = true
+      isLyricsCollapsed.value = false
+    }
+    isLyricsInteractive.value = false
+    if (!participant.prepareLyricsLayoutTransition(ticket.revision)) {
+      if (sidebarRail !== undefined) renderedSidebarRail.value = sidebarRail
+      applyImmediateState(expanded)
+      return false
+    }
+    document.addEventListener('pointerdown', onTransitionPointerDown, { capture: true })
+    document.addEventListener('click', onTransitionClick)
+    // Commit the final shell column while the album grid keeps its geometry locked.
+    if (sidebarRail !== undefined) renderedSidebarRail.value = sidebarRail
+    return true
+  }
+
+  async function commitAlbumLayout(session: AlbumTransitionSession): Promise<boolean> {
+    const { ticket, participant } = session
+    await nextTick()
+    if (!lyricsAlbumTransition.isCurrent(ticket)) return false
+    const panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel')
+    if (panel) panel.style.visibility = 'hidden'
+    lyricsProgress.value = ticket.to
+    await nextTick()
+    if (!lyricsAlbumTransition.isCurrent(ticket)) return false
+    const committed = await participant.commitLyricsLayoutTransition(ticket.revision)
+    if (!committed || !lyricsAlbumTransition.isCurrent(ticket)) return false
+    if (session.animatesSidebar) sidebarLayoutTransition.commit()
+    return true
+  }
+
+  function stageAlbumPanel(session: AlbumTransitionSession): void {
+    const panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel')
+    const target = panel?.getBoundingClientRect()
+    if (!panel || !target || !(target.width > 0)) return
+    activeLyricsPanel = panel
+    panel.style.visibility = 'hidden'
+    positionLyricsPanel(panel, target)
+    lyricsPanelTravelPx = target.width
+    panel.style.opacity = String(session.start.opacity)
+    panel.style.willChange = 'transform, opacity'
+    panel.querySelector<HTMLElement>('.now-playing-panel-content')?.style.setProperty('opacity', '1')
+    panel.style.transform = `translate3d(${target.width * (1 - session.ticket.from)}px, 0, 0)`
+    panel.style.visibility = 'visible'
+  }
+
+  async function animateAlbumLayout(session: AlbumTransitionSession): Promise<void> {
+    const { ticket, participant } = session
+    const duration = ALBUM_GRID_REFLOW_DURATION_MS
+    const slide = activeLyricsPanel
+      ? animateLyricsPanelSlide(
+          activeLyricsPanel,
+          ticket.from,
+          ticket.to,
+          session.start.opacity,
+          lyricsPanelTravelPx,
+          duration,
+        )
+      : null
+    const playerMotion = playerBar.animate(duration, session.translatesPlayerBar)
+    stopLyricsAnimation = () => {
+      slide?.cancel()
+      playerMotion.cancel()
+    }
+    await Promise.all([
+      participant.animateLyricsLayoutTransition(ticket.revision, duration),
+      sidebarLayoutTransition.animate(duration),
+      slide?.movement.finished.catch(() => undefined),
+      playerMotion.finished,
+    ])
   }
 
   async function runAlbumLyricsTransition(expanded: boolean, sidebarRail?: boolean): Promise<void> {
     const participant = activeAlbumsPage.value
     if (!participant || !usesAlbumLayoutTransition()) return
-    // Read the painted position before cancelling compositor animations on reversal.
-    const previousPanel = activeLyricsPanel
-    const previousPanelRect = previousPanel?.getBoundingClientRect()
-    const previousStyle = previousPanel ? getComputedStyle(previousPanel) : null
-    const previousTranslation = previousStyle
-      ? new DOMMatrixReadOnly(previousStyle.transform).m41
-      : 0
-    const from =
-      previousPanelRect && previousPanelRect.width > 0
-        ? Math.max(0, Math.min(1, 1 - previousTranslation / previousPanelRect.width))
-        : lyricsVisualProgress
-    const fromOpacity = previousStyle
-      ? Number(previousStyle.opacity)
-      : shouldMountLyrics.value
-        ? 1
-        : 0
-    const startingIslandRect = playerBar.getIsland()?.getBoundingClientRect() ?? null
-    stopAlbumTransitionAnimation?.()
-    stopAlbumTransitionAnimation = null
+    const start = captureAlbumTransitionStart()
     cancelLyricsAnimation()
-
-    const to = expanded ? 1 : 0
     const animatesSidebar = sidebarRail !== undefined || sidebarLayoutTransition.isActive()
-    // Even zero-distance reversals must restore the target columns while the grid is locked.
-
-    const ticket = lyricsAlbumTransition.begin(from, to)
-    activeAlbumTransitionTicket = ticket
-    activeAlbumParticipant = participant
-    activeLyricsPanel = null
-    activeLyricsContent = null
-    isLyricsResizing.value = true
-    isAlbumLayoutTransitioning.value = true
-    const translatesPlayerBar =
-      animatesSidebar ||
-      (startingIslandRect !== null &&
-        Math.abs(startingIslandRect.width - MODERN_PLAYER_BAR_MAX_WIDTH_PX) < 1)
-    if (translatesPlayerBar) {
-      // At the width cap, lyrics toggles only change the island's position; keep its live surface.
-      clearPlayerBarTransition()
-      playerBar.activeIsland = playerBar.getIsland()
-    } else {
-      playerBar.capture()
-      playerBar.mount(startingIslandRect)
+    const session: AlbumTransitionSession = {
+      ticket: lyricsAlbumTransition.begin(start.from, expanded ? 1 : 0),
+      participant,
+      start,
+      animatesSidebar,
+      translatesPlayerBar:
+        animatesSidebar ||
+        (start.islandRect !== null &&
+          Math.abs(start.islandRect.width - MODERN_PLAYER_BAR_MAX_WIDTH_PX) < 1),
     }
-
-    if (animatesSidebar) {
-      const sidebar = shellRef.value?.querySelector<HTMLElement>('.app-sidebar')
-      if (sidebar) sidebarLayoutTransition.prepare(sidebar)
-    }
-
-    let panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null
-    const paintedPanelRect = previousPanelRect ?? panel?.getBoundingClientRect()
-    const startingPanelRect = paintedPanelRect
-      ? new DOMRect(
-          paintedPanelRect.left - previousTranslation,
-          paintedPanelRect.top,
-          paintedPanelRect.width,
-          paintedPanelRect.height,
-        )
-      : undefined
-    if (panel) {
-      if (expanded) {
-        resetLyricsPanelPosition(panel)
-        panel.style.visibility = 'hidden'
-      } else if (startingPanelRect && startingPanelRect.width > 0) {
-        panel.style.visibility = 'hidden'
-        panel.style.removeProperty('transform')
-        positionLyricsPanel(panel, startingPanelRect)
-      }
-    }
-    if (expanded) {
-      shouldMountLyrics.value = true
-      isLyricsCollapsed.value = false
-      isLyricsInteractive.value = false
-    } else {
-      isLyricsInteractive.value = false
-    }
-
-    if (!participant.prepareLyricsLayoutTransition(ticket.revision)) {
-      if (sidebarRail !== undefined) renderedSidebarRail.value = sidebarRail
-      applyImmediateState(expanded)
-      lyricsAlbumTransition.cancel()
-      activeAlbumTransitionTicket = null
-      activeAlbumParticipant = null
-      isAlbumLayoutTransitioning.value = false
+    activeAlbumTransition = session
+    // Zero-distance reversals must still restore the columns while the grid is locked.
+    if (!prepareAlbumLayout(session, sidebarRail)) return
+    if (!(await commitAlbumLayout(session))) {
+      if (lyricsAlbumTransition.isCurrent(session.ticket)) await settleAlbumLyricsTransition()
       return
     }
-    document.addEventListener('pointerdown', onTransitionPointerDown, true)
-    document.addEventListener('click', onTransitionClick)
-
-    // Commit the shell's final column once, while AlbumsPage keeps its geometry locked.
-    if (sidebarRail !== undefined) renderedSidebarRail.value = sidebarRail
-
-    await nextTick()
-    if (!lyricsAlbumTransition.isCurrent(ticket)) return
-    panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null
-    if (panel) panel.style.visibility = 'hidden'
-    lyricsProgress.value = to
-    await nextTick()
-    if (!lyricsAlbumTransition.isCurrent(ticket)) return
-
-    const committed = await participant.commitLyricsLayoutTransition(ticket.revision)
-    if (!committed || !lyricsAlbumTransition.isCurrent(ticket)) {
-      if (lyricsAlbumTransition.isCurrent(ticket)) await settleAlbumLyricsTransition()
-      return
-    }
-    if (animatesSidebar) sidebarLayoutTransition.commit()
-
     if (expanded) {
       await prepareForDisplay()
-      if (!lyricsAlbumTransition.isCurrent(ticket)) return
+      if (!lyricsAlbumTransition.isCurrent(session.ticket)) return
     }
-
-    panel = shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null
-    const targetPanelRect = panel?.getBoundingClientRect()
-    if (panel && targetPanelRect && targetPanelRect.width > 0) {
-      activeLyricsPanel = panel
-      activeLyricsContent = panel.querySelector<HTMLElement>('.now-playing-panel-content')
-      panel.style.visibility = 'hidden'
-      positionLyricsPanel(panel, targetPanelRect)
-      lyricsPanelTravelPx = targetPanelRect.width
-      panel.style.opacity = String(fromOpacity)
-      panel.style.willChange = 'transform, opacity'
-      activeLyricsContent?.style.setProperty('opacity', '1')
-      panel.style.transform = `translate3d(${lyricsPanelTravelPx * (1 - from)}px, 0, 0)`
-      panel.style.visibility = 'visible'
-    }
-
-    const targetIsland = playerBar.getIsland()
-    if (targetIsland) {
-      playerBar.activeIsland = targetIsland
-      const targetRect = targetIsland.getBoundingClientRect()
-      if (translatesPlayerBar) {
-        playerBar.translationOffset = {
-          x: startingIslandRect
-            ? startingIslandRect.left +
-              startingIslandRect.width / 2 -
-              targetRect.left -
-              targetRect.width / 2
-            : 0,
-          y: startingIslandRect ? startingIslandRect.top - targetRect.top : 0,
-        }
-      } else {
-        playerBar.retarget(targetRect)
-      }
-    } else {
-      playerBar.activeIsland = null
-      clearPlayerBarTransition()
-    }
-
-    if (translatesPlayerBar && playerBar.translationOffset && playerBar.activeIsland)
-      playerBar.activeIsland.style.transform = `translate3d(${playerBar.translationOffset.x}px, ${playerBar.translationOffset.y}px, 0)`
-    lyricsVisualProgress = from
-    // Keep the source still while the fixed surfaces receive their initial paint.
+    stageAlbumPanel(session)
+    if (!playerBar.commit(start.islandRect, session.translatesPlayerBar)) clearPlayerBarTransition()
+    lyricsVisualProgress = start.from
+    // Allow initial paint before starting the compositor animations.
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     )
-    if (!lyricsAlbumTransition.isCurrent(ticket)) return
-    if (!lyricsAlbumTransition.start(ticket)) return
-
-    const duration = ALBUM_GRID_REFLOW_DURATION_MS
-    const slide = activeLyricsPanel
-      ? animateLyricsPanelSlide(
-          activeLyricsPanel,
-          from,
-          to,
-          fromOpacity,
-          lyricsPanelTravelPx,
-          duration,
-        )
-      : null
-    const playerMovement =
-      playerBar.translationOffset && playerBar.activeIsland
-        ? animateLyricsPlayerTranslation(
-            playerBar.activeIsland,
-            playerBar.translationOffset,
-            duration,
-          )
-        : null
-    const playerFades: Animation[] = []
-    if (!translatesPlayerBar) {
-      for (const layer of playerBar.layers) {
-        const dx = Number(layer.dataset.transitionDx) || 0
-        const dy = Number(layer.dataset.transitionDy) || 0
-        playerFades.push(
-          layer.animate(
-            [
-              {
-                opacity: Number(layer.dataset.startOpacity) || 0,
-                transform: 'translate3d(0, 0, 0)',
-              },
-              { opacity: 0, transform: `translate3d(${dx}px, ${dy}px, 0)` },
-            ],
-            { duration, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' },
-          ),
-        )
-      }
-      if (playerBar.activeIsland)
-        playerFades.push(
-          playerBar.activeIsland.animate([{ opacity: 0 }, { opacity: 1 }], {
-            duration,
-            fill: 'forwards',
-          }),
-        )
-    }
-    stopLyricsAnimation = () => {
-      slide?.cancel()
-      playerMovement?.cancel()
-      playerFades.forEach((animation) => animation.cancel())
-    }
-    let cancelled = false
-    stopAlbumTransitionAnimation = () => {
-      cancelled = true
-    }
-    await Promise.all([
-      participant.animateLyricsLayoutTransition(ticket.revision, duration),
-      sidebarLayoutTransition.animate(duration),
-      ...[slide?.movement, playerMovement, ...playerFades].flatMap((animation) =>
-        animation ? [animation.finished.catch(() => undefined)] : [],
-      ),
-    ])
-    if (!cancelled && lyricsAlbumTransition.isCurrent(ticket))
-      await finishAlbumLyricsTransition(ticket)
+    if (!lyricsAlbumTransition.start(session.ticket)) return
+    await animateAlbumLayout(session)
+    if (lyricsAlbumTransition.isCurrent(session.ticket)) await finishAlbumLyricsTransition(session)
   }
 
   async function settleAlbumLyricsTransition(): Promise<void> {
-    const ticket = activeAlbumTransitionTicket
-    if (!ticket) return
-    stopAlbumTransitionAnimation?.()
-    stopAlbumTransitionAnimation = null
+    const session = activeAlbumTransition
+    if (!session) return
     cancelLyricsAnimation()
-    lyricsAlbumTransition.cancel()
-    const participant = activeAlbumParticipant
-    participant?.cancelLyricsLayoutTransition(ticket.revision)
-    const expanded = ticket.to >= 0.5 && canLayoutLyricsPanel.value
+    cancelAlbumTransition()
+    const expanded = session.ticket.to >= 0.5 && canLayoutLyricsPanel.value
     setLyricsTargetState(expanded)
     setLyricsVisualProgress(expanded ? 1 : 0)
-    sidebarLayoutTransition.clear()
-    resetLyricsPanelPosition(
-      shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null,
-    )
-    clearPlayerBarTransition()
-    removeTransitionPointerListener()
-    activeAlbumTransitionTicket = null
-    activeAlbumParticipant = null
+    clearTransitionVisuals()
     isAlbumLayoutTransitioning.value = false
     isLyricsResizing.value = false
-    stopLyricsAnimation = null
   }
 
   function applyImmediateState(expanded: boolean): void {
     isGenericLyricsTransitioning = false
-    const ticket = activeAlbumTransitionTicket
-    if (ticket) {
-      stopAlbumTransitionAnimation?.()
-      stopAlbumTransitionAnimation = null
-      lyricsAlbumTransition.cancel()
-      activeAlbumParticipant?.cancelLyricsLayoutTransition(ticket.revision)
-      activeAlbumTransitionTicket = null
-      activeAlbumParticipant = null
-    }
-    sidebarLayoutTransition.clear()
-    clearPlayerBarTransition()
-    removeTransitionPointerListener()
-    resetLyricsPanelPosition(
-      shellRef.value?.querySelector<HTMLElement>('.now-playing-panel') ?? null,
-    )
+    cancelAlbumTransition()
+    clearTransitionVisuals()
     isAlbumLayoutTransitioning.value = false
     cancelLyricsAnimation()
     isLyricsResizing.value = false
-    if (expanded) {
-      lyricsProgress.value = 1
-      shouldMountLyrics.value = true
-      isLyricsCollapsed.value = false
-      isLyricsInteractive.value = true
-    } else {
-      lyricsProgress.value = 0
-      shouldMountLyrics.value = false
-      isLyricsCollapsed.value = true
-      isLyricsInteractive.value = false
-    }
+    setLyricsTargetState(expanded)
     setLyricsVisualProgress(expanded ? 1 : 0)
   }
 
@@ -605,7 +520,7 @@ export function createAppLyricsLayoutTransition({
       return isGenericLyricsTransitioning
     },
     get hasAlbumTransition() {
-      return activeAlbumTransitionTicket !== null
+      return activeAlbumTransition !== null
     },
     usesAlbumLayoutTransition,
     runAlbumLyricsTransition,

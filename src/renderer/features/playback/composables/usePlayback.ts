@@ -13,7 +13,8 @@ function getOrCreateController(): PlaybackController {
     globalController = createPlaybackController(createBrowserPlaybackDependencies())
     if (typeof window !== 'undefined') {
       window.addEventListener(
-        'beforeunload',
+        // Navigation can be cancelled after beforeunload, while the player must stay usable.
+        'pagehide',
         () => {
           globalController?.dispose()
         },

@@ -210,6 +210,7 @@ onBeforeUnmount(() => {
       type="button"
       class="library-context-menu-item"
       role="menuitem"
+      data-testid="lyrics-script-toggle"
       tabindex="0"
       @click="select(targetScript)"
       @mouseenter="activeIndex = 0"

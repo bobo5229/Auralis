@@ -29,6 +29,13 @@ interface Options {
   coordinator?: PlaybackCoordinator
 }
 
+interface SpectrumResolution {
+  key: string
+}
+type SubscriptionDecision =
+  | { kind: 'stale' | 'idle' }
+  | { kind: 'active'; trackId: number }
+
 interface TimedFrame {
   time: number
   bands: number[]
@@ -61,7 +68,7 @@ export class PlaybackSpectrumService {
   private readonly rightChannel = new Float32Array(SPECTRUM_FFT_SIZE)
   private readonly closing = new Set<Promise<void>>()
   private lastHeartbeat = 0
-  private resolving: { key: string } | null = null
+  private resolving: SpectrumResolution | null = null
   private usingNative = false
   readonly diagnostics = {
     analyzedFrames: 0,
@@ -83,7 +90,14 @@ export class PlaybackSpectrumService {
     request: SpectrumSubscription,
     nativeSource: SpectrumSource | null = null,
   ): Promise<{ accepted: boolean }> {
-    if (request.revision <= this.revision) return { accepted: false }
+    const decision = this.prepareSubscription(request)
+    if (decision.kind !== 'active') return { accepted: decision.kind !== 'stale' }
+    if (this.syncAvailableSource(request, nativeSource)) return { accepted: true }
+    return this.resolveSubscriptionSource(request, decision.trackId)
+  }
+
+  private prepareSubscription(request: SpectrumSubscription): SubscriptionDecision {
+    if (request.revision <= this.revision) return { kind: 'stale' }
     this.revision = request.revision
     this.lastHeartbeat = performance.now()
     const previous = this.subscription
@@ -93,57 +107,68 @@ export class PlaybackSpectrumService {
       this.stopTimer()
       this.source = null
       this.emit(request.isPlaying ? 'waiting' : 'paused')
-      return { accepted: true }
+      return { kind: 'idle' }
     }
     if (previous?.subscriptionId !== request.subscriptionId) this.stopDecoder()
-    if (this.failed && previous?.trackId === request.trackId) return { accepted: true }
+    if (this.failed && previous?.trackId === request.trackId) return { kind: 'idle' }
     if (this.failed) this.stopDecoder()
     if (this.source && this.source.trackId !== request.trackId) {
       this.stopDecoder()
       this.source = null
     }
     if (!this.timer) this.timer = setInterval(() => this.tick(), 1000 / 30)
+    return { kind: 'active', trackId: request.trackId }
+  }
+
+  private syncAvailableSource(
+    request: SpectrumSubscription,
+    nativeSource: SpectrumSource | null,
+  ): boolean {
     if (nativeSource?.trackId === request.trackId) {
       this.usingNative = true
       this.syncSource(nativeSource)
-      return { accepted: true }
+      return true
     }
     this.usingNative = false
     // Resolve only on track changes; never accept paths from the renderer.
     if (this.source?.trackId === request.trackId && this.source.timelineOffset === 0) {
       this.syncSource({ ...this.source, currentTime: request.currentTime, isPlaying: true })
-      return { accepted: true }
+      return true
     }
+    return false
+  }
+
+  private currentResolution(resolution: SpectrumResolution): SpectrumSubscription | null {
+    const current = this.subscription
+    if (
+      this.resolving !== resolution ||
+      !current?.enabled ||
+      `${current.subscriptionId}:${current.trackId}` !== resolution.key
+    ) return null
+    return current
+  }
+
+  private async resolveSubscriptionSource(
+    request: SpectrumSubscription,
+    trackId: number,
+  ): Promise<{ accepted: boolean }> {
     const key = `${request.subscriptionId}:${request.trackId}`
     if (this.resolving?.key === key) return { accepted: true }
     const resolution = { key }
     this.resolving = resolution
     try {
-      const path = await this.options.resolveTrack(request.trackId)
-      const current = this.subscription
-      if (
-        this.resolving !== resolution ||
-        !current?.enabled ||
-        !current.isPlaying ||
-        this.usingNative ||
-        `${current.subscriptionId}:${current.trackId}` !== key
-      )
-        return { accepted: false }
+      const path = await this.options.resolveTrack(trackId)
+      const current = this.currentResolution(resolution)
+      if (!current?.isPlaying || this.usingNative) return { accepted: false }
       this.syncSource({
-        trackId: request.trackId,
+        trackId,
         path,
         currentTime: current.currentTime,
         isPlaying: true,
         timelineOffset: 0,
       })
     } catch (error) {
-      if (
-        this.resolving === resolution &&
-        this.subscription?.enabled &&
-        `${this.subscription.subscriptionId}:${this.subscription.trackId}` === key
-      ) {
-        this.fail(error)
-      }
+      if (this.currentResolution(resolution)) this.fail(error)
     } finally {
       if (this.resolving === resolution) this.resolving = null
     }

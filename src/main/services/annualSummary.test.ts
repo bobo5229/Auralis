@@ -20,6 +20,48 @@ function row(overrides: Partial<AnnualListeningRow> = {}): AnnualListeningRow {
   }
 }
 describe('annual listening aggregation', () => {
+  it('keeps deterministic ranking and the earliest peak and streak when counts tie', () => {
+    const days = ['2026-05-05', '2026-05-04', '2026-05-02', '2026-05-01'].map(date => ({
+      date, playCount: 2, durationSeconds: 120,
+    }))
+    const result = buildAnnualSummary(2026, days, [
+      row({ trackId: 2, album: 'Z', artist: 'Zulu', albumArtist: 'Zulu' }),
+      row({ trackId: 10, album: 'A', artist: 'Alpha', albumArtist: 'Alpha' }),
+    ])
+    expect(result.tracks.map(track => track.playback!.id)).toEqual([10, 2])
+    expect(result.albums.map(album => album.album)).toEqual(['A', 'Z'])
+    expect(result.artists.map(artist => artist.name)).toEqual(['Alpha', 'Zulu'])
+    expect(result.selection.map(track => track.id)).toEqual([10, 2])
+    expect(result.peakDay?.date).toBe('2026-05-01')
+    expect(result.longestRun).toEqual({ start: '2026-05-01', end: '2026-05-02', days: 2 })
+    expect(days[0].date).toBe('2026-05-05')
+  })
+
+  it('keeps albumless tracks individually selectable without inventing album or artist metadata', () => {
+    const rows = Array.from({ length: 5 }, (_, i) => row({
+      trackId: i + 1, album: null, albumArtist: null, artist: null,
+    }))
+    const result = buildAnnualSummary(2026, [], rows)
+    expect(result.albumCount).toBe(0)
+    expect(result.albums).toEqual([])
+    expect(result.artists).toEqual([])
+    expect(result.selection.map(track => track.id)).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('consumes a single-pass history iterator without changing its rows', () => {
+    const first = Object.freeze(row({ playCount: 3 }))
+    const second = Object.freeze(row({ month: 4, playCount: 4 }))
+    function* records() { yield first; yield second }
+    const input = records()
+    const result = buildAnnualSummary(2026, [], input)
+    expect(input.next().done).toBe(true)
+    expect(result.tracks[0].playCount).toBe(7)
+    expect(result.albums[0].trackCount).toBe(1)
+    expect(result.albums[0].monthlyPlays.slice(2, 4)).toEqual([3, 4])
+    expect(first.playCount).toBe(3)
+    expect(second.playCount).toBe(4)
+  })
+
   it('keeps distinct albums/artists, accumulates month records, and splits canonical artist lists', () => {
     const result = buildAnnualSummary(
       2026,

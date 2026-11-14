@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getEventListeners } from 'node:events'
 import { h, nextTick, watchEffect, type Ref } from 'vue'
 import App from './App.vue'
 import { useLyricsPanelVisibility } from './features/appearance/composables/useLyricsPanelVisibility'
@@ -319,6 +320,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   unmount?.()
+  expect(getEventListeners(doc, 'pointerdown')).toHaveLength(0)
+  expect(getEventListeners(doc, 'click')).toHaveLength(0)
   frames.clear()
   vi.unstubAllGlobals()
   expect(fixture.before.size).toBe(0)
@@ -528,11 +531,15 @@ describe('App shell composition', () => {
     expect(panel.style.transform).toBeUndefined()
   })
 
-  it.each(['resize', 'fullscreen', 'route', 'motion', 'mode', 'unmount'])(
-    'settles a pending display preparation on %s',
-    async (cause) => {
+  it.each(
+    ['library', 'albums'].flatMap((route) =>
+      ['resize', 'fullscreen', 'route', 'motion', 'mode', 'unmount'].map((cause) => ({ route, cause })),
+    ),
+  )(
+    'settles a pending display preparation on $cause in $route',
+    async ({ route, cause }) => {
       lyrics.setLyricsPanelExpanded(false)
-      await mount()
+      await mount(route)
       const ready = deferred<void>()
       fixture.prepareDisplay.mockReturnValueOnce(ready.promise)
       lyrics.setLyricsPanelExpanded(true)
@@ -541,7 +548,7 @@ describe('App shell composition', () => {
       expect(fixture.prepareDisplay).toHaveBeenCalledOnce()
       if (cause === 'resize') win.dispatchEvent(new Event('resize'))
       if (cause === 'fullscreen') display.showFullscreenPlayer()
-      if (cause === 'route') await navigate('albums')
+      if (cause === 'route') await navigate(route === 'albums' ? 'library' : 'albums')
       if (cause === 'motion') {
         motion.matches = true
         motion.dispatchEvent(Object.assign(new Event('change'), { matches: true }))
@@ -553,12 +560,35 @@ describe('App shell composition', () => {
       await flush()
       expect(panel.animations).toHaveLength(0)
       expect(doc.body.querySelectorAll('.lyrics-layout-playerbar-snapshot')).toHaveLength(0)
+      expect(doc.body.querySelectorAll('.sidebar-layout-snapshot')).toHaveLength(0)
       if (cause !== 'unmount') {
         expect(panel.props.isInteractive).toBe(true)
         expect(find('.app-shell').classList.contains('is-lyrics-resizing')).toBe(false)
       }
     },
   )
+
+  it('ignores a refused stale commit while a newer album reversal is animating', async () => {
+    await mount('albums')
+    const previous = deferred<boolean>()
+    fixture.commit.mockReturnValueOnce(previous.promise)
+    lyrics.setLyricsPanelExpanded(false)
+    await flush()
+    lyrics.setLyricsPanelExpanded(true)
+    await flush()
+    await frame()
+    await frame()
+    expect(fixture.animate).toHaveBeenCalledOnce()
+    previous.resolve(false)
+    await flush()
+    expect(fixture.cancel).not.toHaveBeenCalled()
+    expect(find('.app-shell').classList.contains('is-album-layout-transitioning')).toBe(true)
+    expect(find('.now-playing-panel').props.isInteractive).toBe(false)
+    await finishAnimations()
+    expect(find('.app-shell').classList.contains('is-album-layout-transitioning')).toBe(false)
+    expect(find('.now-playing-panel').props.isInteractive).toBe(true)
+    expect(doc.body.querySelectorAll('.lyrics-layout-playerbar-snapshot')).toHaveLength(0)
+  })
 
   it.each(['prepare', 'commit'])(
     'settles the album shell when the participant refuses %s',

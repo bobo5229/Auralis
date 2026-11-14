@@ -1,4 +1,5 @@
 import type { Ref } from 'vue'
+import { animateLyricsPlayerTranslation } from './lyricsPanelSlideMotion'
 
 export function createPlayerBarLayoutTransition(shellRef: Ref<HTMLElement | null>) {
   let playerBarTransitionVisuals: Array<{
@@ -136,26 +137,81 @@ export function createPlayerBarLayoutTransition(shellRef: Ref<HTMLElement | null
     }
     activePlayerBarIsland = null
   }
+
+  function prepare(startingRect: DOMRect | null, translates: boolean): void {
+    if (translates) {
+      // At the width cap, keep the live controls instead of mounting snapshots.
+      clearPlayerBarTransition()
+      activePlayerBarIsland = getPlayerBarIsland()
+    } else {
+      capturePlayerBarTransitionVisuals()
+      mountPlayerBarTransitionLayers(startingRect)
+    }
+  }
+
+  function commit(startingRect: DOMRect | null, translates: boolean): boolean {
+    const island = getPlayerBarIsland()
+    if (!island) {
+      clearPlayerBarTransition()
+      return false
+    }
+    activePlayerBarIsland = island
+    const target = island.getBoundingClientRect()
+    if (translates) {
+      const x = startingRect
+        ? startingRect.left + startingRect.width / 2 - target.left - target.width / 2
+        : 0
+      const y = startingRect ? startingRect.top - target.top : 0
+      playerBarTranslationOffset = { x, y }
+      island.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    } else {
+      retargetPlayerBarTransitionLayers(target)
+    }
+    return true
+  }
+
+  function animateSnapshots(duration: number): Animation[] {
+    const animations = playerBarTransitionLayers.map((layer) => {
+      const dx = Number(layer.dataset.transitionDx) || 0
+      const dy = Number(layer.dataset.transitionDy) || 0
+      return layer.animate(
+        [
+          { opacity: Number(layer.dataset.startOpacity) || 0, transform: 'translate3d(0, 0, 0)' },
+          { opacity: 0, transform: `translate3d(${dx}px, ${dy}px, 0)` },
+        ],
+        { duration, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' },
+      )
+    })
+    if (activePlayerBarIsland)
+      animations.push(
+        activePlayerBarIsland.animate([{ opacity: 0 }, { opacity: 1 }], {
+          duration,
+          fill: 'forwards',
+        }),
+      )
+    return animations
+  }
+
+  function animate(duration: number, translates: boolean) {
+    const animations: Animation[] = []
+    if (playerBarTranslationOffset && activePlayerBarIsland)
+      animations.push(
+        animateLyricsPlayerTranslation(activePlayerBarIsland, playerBarTranslationOffset, duration),
+      )
+    if (!translates) animations.push(...animateSnapshots(duration))
+    return {
+      finished: Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
+      cancel: () => animations.forEach((animation) => animation.cancel()),
+    }
+  }
   return {
     getIsland: getPlayerBarIsland,
-    capture: capturePlayerBarTransitionVisuals,
-    mount: mountPlayerBarTransitionLayers,
-    retarget: retargetPlayerBarTransitionLayers,
+    prepare,
+    commit,
+    animate,
     clear: clearPlayerBarTransition,
-    get layers() {
-      return playerBarTransitionLayers
-    },
     get activeIsland() {
       return activePlayerBarIsland
-    },
-    set activeIsland(value: HTMLElement | null) {
-      activePlayerBarIsland = value
-    },
-    get translationOffset() {
-      return playerBarTranslationOffset
-    },
-    set translationOffset(value: { x: number; y: number } | null) {
-      playerBarTranslationOffset = value
     },
   }
 }
