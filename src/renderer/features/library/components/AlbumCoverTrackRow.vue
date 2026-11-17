@@ -84,6 +84,7 @@ function onKeyDown(event: KeyboardEvent): void {
     @keydown="onKeyDown"
     @focus="emit('focus', track.id)"
   >
+    <span class="auralis-selection-marker" aria-hidden="true"></span>
     <span class="cover-track-index block w-full">
       <span
         class="cover-track-number block w-full text-center text-xs text-[var(--auralis-text-muted)] tabular-nums select-none"
@@ -237,10 +238,10 @@ function onKeyDown(event: KeyboardEvent): void {
   bottom: 0;
 }
 
-/* 相邻分割线由下一行绘制；首尾边界也随悬停、选择或播放状态隐藏。 */
-.cover-track-row:is(:hover, [aria-pressed='true'], .cover-track-row--playing)::before,
-.cover-track-row:is(:hover, [aria-pressed='true'], .cover-track-row--playing)::after,
-.cover-track-row:is(:hover, [aria-pressed='true'], .cover-track-row--playing)
+/* 相邻分割线由下一行绘制；首尾边界也随悬停、选择或菜单目标状态隐藏。 */
+.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)::before,
+.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)::after,
+.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)
   + .cover-track-row::before {
   display: none;
 }

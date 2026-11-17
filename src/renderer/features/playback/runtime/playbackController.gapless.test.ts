@@ -534,6 +534,60 @@ describe('gapless navigation across asynchronous backend boundaries', () => {
     expect(test.api.state.currentTrack?.title).toBe('Edited 1')
     test.dispose()
   })
+
+  it('ignores a metadata batch completed after disposal', async () => {
+    const test = setup()
+    const pending = deferred<PlaybackTrack | null>()
+    try {
+      await test.api.playTrackFromQueue(test.tracks, 1)
+      await vi.waitFor(() => expect(test.nextId()).toBe(2))
+      vi.mocked(test.deps.getPlaybackTrack!).mockReturnValueOnce(pending.promise)
+      test.changed('metadata-refresh', [1, 2])
+      const queue = test.api.state.queue
+      const currentTrack = test.api.state.currentTrack
+      test.dispose()
+      const scheduled = test.runtime.scheduleNext.mock.calls.length
+      pending.resolve({ ...test.tracks[0], title: 'Late title' })
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+      expect(currentTrack?.title).toBe('1')
+      expect(queue.map((track) => track.title)).toEqual(['1', '2', '3', '4'])
+      expect(test.runtime.scheduleNext).toHaveBeenCalledTimes(scheduled)
+    } finally {
+      pending.resolve(null)
+      test.dispose()
+    }
+  })
+
+  it('refreshes valid batch members while ignoring failed, missing and mismatched metadata', async () => {
+    const test = setup()
+    const cause = new Error('Lookup failed')
+    try {
+      await test.api.playTrackFromQueue(test.tracks, 1)
+      await vi.waitFor(() => expect(test.nextId()).toBe(2))
+      vi.mocked(test.deps.getPlaybackTrack!).mockImplementation(async (id) => {
+        if (id === 1) throw cause
+        if (id === 2) return null
+        if (id === 3) return { ...test.tracks[2], id: 99, title: 'Wrong track' }
+        return { ...test.tracks[3], title: 'Updated', durationSeconds: 999 }
+      })
+      const scheduled = test.runtime.scheduleNext.mock.calls.length
+      test.changed('file-change', [1, 2, 3, 4])
+      await vi.waitFor(() => expect(test.api.state.queue[3].title).toBe('Updated'))
+      expect(test.api.state.queue.map((track) => track.title)).toEqual(['1', '2', '3', 'Updated'])
+      expect(test.api.state.queue[3].durationSeconds).toBe(10)
+      expect(test.api.state.error).toBeNull()
+      expect(test.api.state.isPlaying).toBe(true)
+      expect(test.runtime.scheduleNext).toHaveBeenCalledTimes(scheduled)
+      expect(test.deps.diagnostics.warn).toHaveBeenCalledExactlyOnceWith({
+        scope: 'playback.metadata',
+        message: 'Unable to refresh playback metadata',
+        cause,
+      })
+    } finally {
+      test.dispose()
+    }
+  })
+
   it('prepares once when startup buffering recovers before start resolves', async () => {
     const test = setup()
     const startCompletion = deferred<void>()

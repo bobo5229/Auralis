@@ -5,6 +5,7 @@ import { usePlayback } from '@renderer/features/playback/composables/usePlayback
 import { useTrackLyrics } from '@renderer/features/lyrics/composables/useTrackLyrics'
 import { useReducedMotion } from '@renderer/features/lyrics/composables/useReducedMotion'
 import { animateProgress } from '@renderer/shared/animation/motion'
+import type { CdDiscProjection } from '../utils/cdDiscProjection'
 import {
   cdLyricsArcPlacement,
   cdLyricsOccupiedArcBounds,
@@ -25,6 +26,7 @@ const props = defineProps<{
   active: boolean
   accent: string
   stage: HTMLElement | null
+  projection: CdDiscProjection | null
   information: HTMLElement | null
   tracks: HTMLElement | null
   playbackInformation: HTMLElement | null
@@ -134,41 +136,13 @@ const glyphs = computed(() => {
   }))
 })
 
-function slotPoseTransform(slot: HTMLElement): string {
-  const value = slot.style.transform
-  if (!value) return getComputedStyle(slot).transform
-  const split = value.lastIndexOf(') translate3d(')
-  return split === -1 ? value : value.slice(0, split + 1)
-}
-
 function projectArc(): void {
   const stage = props.stage
-  const disc = stage?.querySelector<HTMLElement>('.cd-position[data-selected="true"] .cd-disc')
-  if (!stage || !disc) return
-  const hover = disc.parentElement!
-  const slot = hover.parentElement!
-  const transforms = [disc, hover, slot].map((element, index) => {
-    const style = getComputedStyle(element)
-    const [x, y] = style.transformOrigin.split(' ').map(Number.parseFloat)
-    // Bass vibration appends a second translate/scale onto the slot pose.
-    const transform = index === 2 ? slotPoseTransform(slot) : style.transform
-    return { matrix: new DOMMatrixReadOnly(transform), x, y }
-  })
+  const projection = props.projection
+  if (!stage || !projection) return
   // Project the same flattened planes as the disc, then draw SVG text at viewport
   // resolution. No CSS 3D bitmap scaling is applied to the lyric SVG itself.
-  const project = (degrees: number, radius: number): { x: number; y: number; scale: number } => {
-    const angle = (degrees * Math.PI) / 180
-    let x = 200 + Math.sin(angle) * radius
-    let y = 200 - Math.cos(angle) * radius
-    let scale = 1
-    for (const transform of transforms) {
-      const point = new DOMPoint(x - transform.x, y - transform.y).matrixTransform(transform.matrix)
-      scale /= point.w
-      x = point.x / point.w + transform.x
-      y = point.y / point.w + transform.y
-    }
-    return { x, y, scale }
-  }
+  const project = projection.project
   const stageBounds = stage.getBoundingClientRect()
   const rect = (element: HTMLElement, gap: number): LyricsRect => {
     const box = element.getBoundingClientRect()
@@ -188,12 +162,21 @@ function projectArc(): void {
   exclusions.value = [props.information, props.tracks, props.playbackInformation]
     .filter((element): element is HTMLElement => element !== null)
     .map((element) => rect(element, 20))
-  placement.value = cdLyricsPlacement(bounds, [rect(disc, 80), ...exclusions.value])
+  const disc = projection.bounds
+  placement.value = cdLyricsPlacement(bounds, [
+    {
+      left: disc.left - 80,
+      top: disc.top - 80,
+      width: disc.width + 160,
+      height: disc.height + 160,
+    },
+    ...exclusions.value,
+  ])
   const typography = getComputedStyle(stage)
   const baseFontSize = Number.parseFloat(typography.getPropertyValue('--cd-type-lyrics-size')) || 24
   fallbackBaseFontSize.value =
     Number.parseFloat(typography.getPropertyValue('--cd-type-lyrics-flat-size')) || 20
-  fontSize.value = baseFontSize * Math.hypot(transforms[2].matrix.a, transforms[2].matrix.b)
+  fontSize.value = baseFontSize * projection.scale
   const rectangleAt = (center: number): LyricsRect => {
     const reversed =
       center === arcCenter && arcReversed !== null
@@ -257,8 +240,7 @@ function projectArc(): void {
 
 function measure(): void {
   const stage = props.stage
-  const disc = stage?.querySelector<HTMLElement>('.cd-position[data-selected="true"] .cd-disc')
-  if (!props.active || !stage || !disc) {
+  if (!props.active || !stage || !props.projection) {
     target.value = null
     placement.value = null
     return
@@ -288,24 +270,14 @@ watch(
     ]) {
       if (element) observer.observe(element)
     }
-    const transforms = new MutationObserver(projectArc)
-    const disc = props.stage?.querySelector<HTMLElement>(
-      '.cd-position[data-selected="true"] .cd-disc',
-    )
-    if (disc) {
-      // Slot transform also carries bass vibration; watching it would reproject
-      // lyrics on every spectrum frame. Pose changes still go through measure().
-      for (const element of [disc, disc.parentElement!]) {
-        transforms.observe(element, { attributes: true, attributeFilter: ['style'] })
-      }
-    }
     onCleanup(() => {
       observer.disconnect()
-      transforms.disconnect()
     })
   },
   { immediate: true, flush: 'post' },
 )
+
+watch(() => props.projection, measure, { flush: 'post' })
 
 watch(
   [currentLine, target, motion.matches, () => playback.state.currentTrackId, fontSize, activeIndex],

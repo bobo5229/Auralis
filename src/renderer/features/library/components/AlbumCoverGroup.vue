@@ -237,9 +237,13 @@ function onArtworkKeyDown(event: KeyboardEvent): void {
   cursor: default;
 }
 
-.album-cover-artwork:is(:focus-visible, .album-cover-artwork--context-selected) {
+.album-cover-artwork:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: 3px;
+}
+
+.album-cover-artwork--context-selected {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--auralis-text) 25%, transparent);
 }
 
 .album-cover-meta-title {

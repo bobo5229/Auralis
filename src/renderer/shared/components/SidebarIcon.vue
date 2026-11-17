@@ -57,8 +57,9 @@ defineProps<{ kind: SidebarIconKind }>()
         <path d="m16 14 5 3-5 3v-6Z" />
       </template>
       <template v-else-if="kind === 'recentPlayed'">
-        <path d="M3.5 8.5a9 9 0 1 1 1.9 10M3.5 3.5v5h5" />
-        <path d="M12 7v5l3.5 2" />
+        <path d="M3 5h18M3 10h8M3 15h5" />
+        <circle cx="17" cy="16" r="5" />
+        <path d="M17 13v3l2 1.5" />
       </template>
       <template v-else-if="kind === 'mostListened'">
         <path d="M3 21h18M4 21v-9h4v9M10 21V4h4v17M16 21V9h4v12" />

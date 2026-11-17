@@ -33,7 +33,7 @@
   min-height: var(--library-flat-header-height);
   align-items: center;
   background: var(--auralis-main-bg);
-  border-bottom: 1px solid color-mix(in srgb, var(--auralis-text) 45%, transparent);
+  border-bottom: 1px solid var(--auralis-border-strong);
   color: var(--auralis-text-muted);
   font-weight: 600;
 }

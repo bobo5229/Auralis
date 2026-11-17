@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCdStage } from './cdStageController'
 import * as stageMaterial from './cdStageMaterial'
+import type { CdDiscProjection } from './cdDiscProjection'
 
 import { stageClock as clock, TestElement } from './cdStageTestSupport'
 
@@ -35,6 +36,7 @@ describe('CD stage lifetime', () => {
     togglePlayback?: () => boolean,
     targetChange?: (focused: boolean) => void,
     beforeMove?: (move: () => void) => () => void,
+    projectionChange?: (projection: CdDiscProjection | null) => void,
   ) {
     const disconnect = vi.fn()
     const media = Object.assign(new EventTarget(), { matches: false })
@@ -78,6 +80,7 @@ describe('CD stage lifetime', () => {
             togglePlayback,
             targetChange,
             beforeMove,
+            projectionChange,
           }
         : undefined,
     )
@@ -244,6 +247,53 @@ describe('CD stage lifetime', () => {
     expect(change).toHaveBeenLastCalledWith(0, true)
   })
 
+  it('publishes focused projection on pose changes, independently of bass and DOM transform strings', () => {
+    const projectionChange = vi.fn<(projection: CdDiscProjection | null) => void>()
+    const { controller, stage, albums, media } = setup(
+      8,
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      projectionChange,
+    )
+    expect(projectionChange).toHaveBeenLastCalledWith(null)
+    controller.setFocused(true)
+    settle()
+    const projection = projectionChange.mock.lastCall![0]!
+    expect(projection).not.toBeNull()
+    const before = projection.project(40, 252)
+    const disc = discAt(stage, 5)
+    const slot = stage.children.find((node) => node.attributes.get('data-selected') === 'true')!
+    const calls = projectionChange.mock.calls.length
+    controller.setVibrationOffset(4)
+    controller.setVibrationOffset(-0.2)
+    expect(projectionChange).toHaveBeenCalledTimes(calls)
+    expect(projection.project(40, 252)).toEqual(before)
+    // Consumers never have to parse the transform used to draw the slot.
+    slot.style.transform = 'an unrelated visual serialization'
+    stage.dispatchEvent(pointerEvent('pointerdown', disc, { button: 2 }))
+    stage.dispatchEvent(
+      pointerEvent('pointermove', stage, { buttons: 2, clientX: 280, clientY: 30 }),
+    )
+    stage.dispatchEvent(pointerEvent('pointerup', stage, { button: 2, clientX: 280, clientY: 30 }))
+    settle()
+    expect(projectionChange.mock.lastCall![0]!.project(40, 252)).not.toEqual(before)
+    expect(projection.project(40, 252)).toEqual(before)
+    media.matches = true
+    media.dispatchEvent(new Event('change'))
+    expect(projectionChange.mock.lastCall![0]).not.toBeNull()
+    controller.setAlbums(albums)
+    expect(projectionChange).toHaveBeenLastCalledWith(null)
+    controller.setFocused(true)
+    expect(projectionChange.mock.lastCall![0]).not.toBeNull()
+    controller.dispose()
+    expect(projectionChange).toHaveBeenLastCalledWith(null)
+    const disposedCalls = projectionChange.mock.calls.length
+    advance(20)
+    expect(projectionChange).toHaveBeenCalledTimes(disposedCalls)
+  })
+
   it('moves the entire focused slot without overwriting its pose and clears vibration on exit', () => {
     const { controller, stage, media, document } = setup(8, vi.fn())
     controller.setVibrationOffset(1)
@@ -402,6 +452,42 @@ describe('CD stage lifetime', () => {
     expect(clock.running).toBe(true)
     controller.dispose()
     expect(clock.running).toBe(false)
+  })
+
+  it('restarts ring drawing after focus reversal and catalog replacement without orphan clocks', () => {
+    const { stage, controller, albums } = setup(8, vi.fn())
+    const track = (): TestElement =>
+      stage.children.find((node) => node.style.zIndex === '5')!.children[0].children[1].children[0]
+    controller.setFocused(true)
+    settle()
+    controller.setPlayback({ visible: true, playing: true, progress: 0.4, accent: '#123456' })
+    advance(90)
+    const oldTrack = track()
+    expect(Number(oldTrack.getAttribute('stroke-dashoffset'))).toBeCloseTo(0.125)
+    controller.setFocused(false)
+    advance(12)
+    expect(oldTrack.getAttribute('stroke-dashoffset')).toBe('1')
+    controller.setFocused(true)
+    advance(120)
+    expect(clock.size).toBe(1)
+    expect(Number(track().getAttribute('stroke-dashoffset'))).toBeGreaterThan(0)
+
+    controller.setAlbums(albums.map((album) => ({ ...album, key: `new-${album.key}` })))
+    expect(clock.size).toBe(0)
+    const oldPath = oldTrack.getAttribute('d')
+    advance(240)
+    expect(oldTrack.getAttribute('d')).toBe(oldPath)
+    controller.setFocused(true)
+    advance(54)
+    const newTrack = track()
+    expect(newTrack).not.toBe(oldTrack)
+    expect(Number(newTrack.getAttribute('stroke-dashoffset'))).toBeGreaterThan(0.9)
+    expect(clock.size).toBe(1)
+    controller.dispose()
+    expect(clock.size).toBe(0)
+    const finalPath = newTrack.getAttribute('d')
+    advance(240)
+    expect(newTrack.getAttribute('d')).toBe(finalPath)
   })
 
   function pointerEvent(

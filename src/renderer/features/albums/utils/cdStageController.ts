@@ -1,10 +1,12 @@
 import { createReducedMotionQuery } from '@renderer/shared/animation/motionPreference'
 import { animateFrames } from '@renderer/shared/animation/motion'
 import { cdAlbumIndex, cdPose, cdSlots, cdProjectedDiscOutline } from './cdGeometry'
-import { cdPlaybackWavePath } from './cdPlaybackWave'
+import { createCdStagePlaybackRing } from './cdStagePlaybackRing'
+import { renderCdDiscDepth } from './cdDiscDepthProjection'
 import { playCdStartup } from './cdStartup'
 import { CD_VIBRATION_MAX_PX } from './cdVibrationMotion'
 import { cdVibrationProjection } from './cdVibrationProjection'
+import { createCdDiscProjection, type CdDiscPose, type CdDiscProjection } from './cdDiscProjection'
 
 import {
   createCdStageResources,
@@ -15,6 +17,7 @@ import { createCdStageInteractions } from './cdStageInteractions'
 import { createCdStageMaterial } from './cdStageMaterial'
 
 export type { CdAlbum } from './cdStageResources'
+export type { CdPlaybackRingState } from './cdStagePlaybackRing'
 
 // Parameters from the user-approved standalone inertia demo.
 const POSITION_STIFFNESS = 110
@@ -24,7 +27,6 @@ const INFO_DELAY_SECONDS = 0.4
 const RAPID_INPUT_SECONDS = 0.25
 const MAX_BROWSE_SPEED = 6
 const KEYBOARD_BROWSE_SPEED = 3.5
-const RING_DRAW_DURATION_SECONDS = 3
 
 interface InertialMove {
   position: number
@@ -33,13 +35,6 @@ interface InertialMove {
   dampingRatio: number
   elapsed: number
   infoTriggered: boolean
-}
-
-export interface CdPlaybackRingState {
-  visible: boolean
-  playing: boolean
-  progress: number
-  accent: string
 }
 
 export function createCdStage(
@@ -54,6 +49,7 @@ export function createCdStage(
     targetChange?: (focused: boolean) => void
     beforeMove?: (move: () => void) => () => void
     togglePlayback?: () => boolean
+    projectionChange?: (projection: CdDiscProjection | null) => void
   },
 ) {
   const reducedMotion = createReducedMotionQuery()
@@ -93,17 +89,7 @@ export function createCdStage(
   let focusMoving = false
   let directFocusOpacity = 1
   let focusGeometry = { cx: 0, cy: 0, size: 0 }
-  let playback: CdPlaybackRingState = {
-    visible: false,
-    playing: false,
-    progress: 0,
-    accent: '#62625b',
-  }
-  let cancelWaveAnimation: (() => void) | null = null
-  let waveElapsed = 0
-  let waveFrameElapsed = 0
-  let ringDrawElapsed = 0
-  let ringDrawSettled = false
+  let selectedPose: Omit<CdDiscPose, 'hover'> | null = null
   const material = createCdStageMaterial()
   let materialAppearance = { dark: false, vinyl: 0 }
 
@@ -162,98 +148,26 @@ export function createCdStage(
       setFocused,
       togglePlayback: () => focusOptions?.togglePlayback?.() ?? false,
       render: () => render(selected),
+      poseChanged: (node) => {
+        if (node === resources.get(selected)) publishProjection()
+      },
     },
   )
 
-  function stopWaveAnimation(): void {
-    cancelWaveAnimation?.()
-    cancelWaveAnimation = null
-    waveFrameElapsed = 0
-  }
+  const playbackRing = createCdStagePlaybackRing(
+    () => resources.values(),
+    () => (focusProgress === 1 && !focusMoving ? resources.get(selected) : undefined),
+    () => reducedMotion.matches,
+  )
 
-  function syncPlaybackRing(): void {
-    const activeNode =
-      playback.visible && focusProgress === 1 && !focusMoving ? resources.get(selected) : undefined
-    for (const node of resources.values()) {
-      if (!node.waveRing || !node.waveProgress || !node.waveTrack) continue
-      const visible = node === activeNode
-      const opacity = visible ? '1' : '0'
-      if (node.waveRing.style.opacity !== opacity) node.waveRing.style.opacity = opacity
-      if (visible) {
-        if (node.waveProgress.style.stroke !== playback.accent)
-          node.waveProgress.style.stroke = playback.accent
-        const progress = String(1 - playback.progress)
-        if (node.waveProgress.getAttribute('stroke-dashoffset') !== progress)
-          node.waveProgress.setAttribute('stroke-dashoffset', progress)
-      } else if (node.waveTrack.getAttribute('stroke-dashoffset') !== '1') {
-        node.waveTrack.setAttribute('stroke-dashoffset', '1')
-      }
-    }
-    if (!activeNode) {
-      stopWaveAnimation()
-      ringDrawElapsed = 0
-      ringDrawSettled = false
-      return
-    }
-    // Decorative loops stop while hidden; the playback clock still supplies progress.
-    if (document.hidden) {
-      stopWaveAnimation()
-      return
-    }
-    if (reducedMotion.matches) {
-      ringDrawSettled = true
-      activeNode.waveTrack?.setAttribute('stroke-dashoffset', '0')
-    } else if (ringDrawSettled) {
-      activeNode.waveTrack?.setAttribute('stroke-dashoffset', '0')
-    }
-
-    const needsDraw = !ringDrawSettled && !reducedMotion.matches
-    const needsPulse = Boolean(activeNode.wavePaths && playback.playing && !reducedMotion.matches)
-
-    if (!needsDraw && !needsPulse) {
-      stopWaveAnimation()
-      return
-    }
-    if (cancelWaveAnimation) return
-
-    cancelWaveAnimation = animateFrames((seconds) => {
-      const node = resources.get(selected)
-      if (!node || !playback.visible || focusProgress !== 1 || focusMoving) {
-        cancelWaveAnimation = null
-        return false
-      }
-
-      // 1. Advance the 3-second ease-out draw animation (continues regardless of pause)
-      if (!ringDrawSettled && !reducedMotion.matches) {
-        ringDrawElapsed += seconds
-        const p = Math.min(1, ringDrawElapsed / RING_DRAW_DURATION_SECONDS)
-        const eased = 1 - (1 - p) ** 3
-        node.waveTrack?.setAttribute('stroke-dashoffset', String(1 - eased))
-        if (p >= 1 || ringDrawElapsed >= RING_DRAW_DURATION_SECONDS - 1e-4) {
-          ringDrawSettled = true
-          node.waveTrack?.setAttribute('stroke-dashoffset', '0')
-        }
-      }
-
-      // 2. If drawing is done and either paused or reduced-motion, halt the animation loop
-      if (ringDrawSettled && (!playback.playing || reducedMotion.matches)) {
-        cancelWaveAnimation = null
-        return false
-      }
-
-      // 3. Throttle continuous playback waveform pulsation to 30fps
-      if (playback.playing && !reducedMotion.matches) {
-        waveElapsed += seconds
-        waveFrameElapsed += seconds
-        if (waveFrameElapsed >= 1 / 30) {
-          waveFrameElapsed %= 1 / 30
-          const path = cdPlaybackWavePath(node.waveSeed, waveElapsed, true)
-          node.wavePaths?.forEach((element) => element.setAttribute('d', path))
-        }
-      }
-
-      return true
-    })
+  function publishProjection(): void {
+    if (!focusOptions?.projectionChange) return
+    const node = focusProgress > 0 && !startup ? resources.get(selected) : undefined
+    focusOptions.projectionChange(
+      node && selectedPose
+        ? createCdDiscProjection({ ...selectedPose, hover: interactions.getHoverTilt(node) })
+        : null,
+    )
   }
 
   function measureFocus(): void {
@@ -277,9 +191,7 @@ export function createCdStage(
     interactions.cancelArtworkClick()
     interactions.endRotation()
     interactions.resetHover()
-    stopWaveAnimation()
-    ringDrawElapsed = 0
-    ringDrawSettled = false
+    playbackRing.reset()
     interactions.cancelPressAndTilt()
     interactions.clearPointer()
     measureFocus()
@@ -359,66 +271,9 @@ export function createCdStage(
     } else move()
   }
 
-  function renderDiscDepth(node: DiscNode, x: number, y: number, z: number, visible: number): void {
-    if (!node.sidewall || !node.shadow || !node.shadowPath || !node.sidewallBands) return
-    node.sidewall.style.opacity = String(visible)
-    node.shadow.style.opacity = String(visible * 0.12)
-    if (!visible) return
-    const radians = Math.PI / 180
-    const cx = Math.cos(x * radians),
-      sx = Math.sin(x * radians)
-    const cy = Math.cos(y * radians),
-      sy = Math.sin(y * radians)
-    const cz = Math.cos(z * radians),
-      sz = Math.sin(z * radians)
-    // Project an actual shallow cylinder with the same X -> Y -> Z -> perspective
-    // transform as the face. Only camera-facing walls are drawn, never the far rim.
-    const project = (angle: number, depth: number): string => {
-      const px = Math.cos(angle) * 200
-      const py = Math.sin(angle) * 200
-      const ry = py * cx + depth * sx
-      const rz = py * sx - depth * cx
-      const rx = px * cy + rz * sy
-      const zoom = 1100 / (1100 - (-px * sy + rz * cy))
-      return `${(200 + (rx * cz - ry * sz) * zoom).toFixed(3)},${(200 + (rx * sz + ry * cz) * zoom).toFixed(3)}`
-    }
-    const depths = [0, 0.7, 3.4, 4.2]
-    const paths = ['', '', '']
-    const amplitude = Math.hypot(sy, sx * cy)
-    // Cast the rotated rim onto a fixed plane behind all allowed disc poses.
-    // A fixed upper-left light produces down-right rays; this is not a tilted
-    // drop-shadow of the whole group (which would also shadow lyrics/the wave).
-    const groundDepth = 240
-    const groundZoom = 1100 / (1100 + groundDepth)
-    const shadowPoints = Array.from({ length: 128 }, (_, index) => {
-      const angle = (index / 128) * Math.PI * 2
-      const px = Math.cos(angle) * 200
-      const py = Math.sin(angle) * 200
-      const rx = px * cy + py * sx * sy
-      const ry = py * cx
-      const depth = -px * sy + py * sx * cy
-      const distance = groundDepth + depth
-      const shadowX = 200 + (rx * cz - ry * sz + distance * 0.18) * groundZoom
-      const shadowY = 200 + (rx * sz + ry * cz + distance * 0.25) * groundZoom
-      return `${shadowX.toFixed(3)},${shadowY.toFixed(3)}`
-    })
-    node.shadowPath.setAttribute('d', `M${shadowPoints.join('L')}Z`)
-    node.shadow.style.filter = `blur(${(9 + amplitude * 5).toFixed(2)}px)`
-    if (amplitude > 200 / 1100) {
-      const center = Math.atan2(sx * cy, -sy)
-      const halfArc = Math.acos(200 / (1100 * amplitude))
-      const angles = Array.from({ length: 65 }, (_, i) => center - halfArc + (i / 64) * halfArc * 2)
-      for (let band = 0; band < paths.length; band++) {
-        const front = angles.map((angle) => project(angle, depths[band]))
-        const back = angles.map((angle) => project(angle, depths[band + 1])).reverse()
-        paths[band] = `M${front.join('L')}L${back.join('L')}Z`
-      }
-    }
-    node.sidewallBands.forEach((band, index) => band.setAttribute('d', paths[index]))
-  }
-
   function render(nextPosition: number, angle = 0): void {
     position = nextPosition
+    selectedPose = null
     const slots = cdSlots(position, albums.length)
     const foregroundIndex = focusProgress > 0 ? selected : Math.floor(position + 0.5)
     resources.retain(slots)
@@ -468,10 +323,12 @@ export function createCdStage(
         y: rotationY + angle * 0.62,
         z: pose.turn + angle,
       }
+      if (central)
+        selectedPose = { cx: pose.cx, cy: pose.cy, scale: node.poseScale, rotation: node.rotation }
       if (node === vibratingNode) applyVibration(node)
       node.disc.style.transform = transform
       if (node.waveRing) node.waveRing.style.transform = transform
-      renderDiscDepth(
+      renderCdDiscDepth(
         node,
         rotationX + angle * 0.28,
         rotationY + angle * 0.62,
@@ -479,8 +336,9 @@ export function createCdStage(
         rotationBlend,
       )
     })
-    syncPlaybackRing()
+    playbackRing.sync()
     syncDiscMaterial()
+    publishProjection()
   }
 
   function stop(): void {
@@ -517,9 +375,9 @@ export function createCdStage(
     swayAngle = 0
     swayVelocity = 0
     interactions.resetHover()
-    stopWaveAnimation()
-    ringDrawElapsed = 0
-    ringDrawSettled = false
+    playbackRing.reset()
+    selectedPose = null
+    publishProjection()
   }
 
   function beginStartup(): void {
@@ -733,7 +591,7 @@ export function createCdStage(
     'visibilitychange',
     () => {
       if (document.hidden) interactions.stopKeyboardNavigation()
-      syncPlaybackRing()
+      playbackRing.sync()
       syncDiscMaterial()
     },
     options,
@@ -775,13 +633,7 @@ export function createCdStage(
       vibrationOffset = Math.max(-CD_VIBRATION_MAX_PX * 0.12, Math.min(CD_VIBRATION_MAX_PX, offset))
       applyVibration(node)
     },
-    setPlayback(next: CdPlaybackRingState): void {
-      playback = {
-        ...next,
-        progress: Math.max(0, Math.min(1, Number.isFinite(next.progress) ? next.progress : 0)),
-      }
-      syncPlaybackRing()
-    },
+    setPlayback: playbackRing.setPlayback,
     setAlbums(next: readonly CdAlbum[], intro = false, targetKey?: string): void {
       const key =
         targetKey ?? (albums.length ? albums[cdAlbumIndex(selected, albums.length)].key : null)
@@ -805,7 +657,6 @@ export function createCdStage(
       observer.disconnect()
       resources.dispose()
       albums = []
-      stopWaveAnimation()
     },
   }
 }

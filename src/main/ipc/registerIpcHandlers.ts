@@ -1,308 +1,51 @@
-import { createRendererShutdownBarrier } from '@main/app/rendererShutdown'
-import { LibraryCatalogWorkerHost } from '@main/features/libraryCatalog/libraryCatalogWorkerHost'
-import { BadgeAchievementRepository } from '@main/repositories/badgeAchievementRepository'
-import { resetListeningHistory } from '@main/services/resetListeningHistory'
-import { registerBadgeAchievementIpcHandlers } from './registerBadgeAchievementIpcHandlers'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { stat } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { app, BrowserWindow, dialog } from 'electron'
 import { join } from 'node:path'
-import type { PlaylistChangedEvent } from '@shared/types/playlistEvents'
+import type Database from 'better-sqlite3'
 import { ipcChannels } from '@shared/ipc/channels'
 import { isRegisteredMainWindow } from '@main/app/mainWindowRegistry'
 import { getWindowVisibility } from '@main/app/windowVisibility'
 import { claimCdStartupEntry } from '@main/app/cdStartupSession'
 import { getNativeUiMessages, setNativeUiLocale } from '@main/app/uiLocale'
-import { isTrustedRendererUrl } from '@main/app/webContentsSecurity'
-import { getDatabasePath } from '@main/database/connection'
-import type { DatabaseWriteAdmission } from '@main/database/databaseWriteAdmission'
-import { exportDatabaseBackup, stageDatabaseRestore } from '@main/database/databaseBackupService'
-import { ArtworkCacheGarbageCollector } from '@main/features/artwork/artworkCacheGarbageCollector'
-import { ArtworkCacheMaintenanceService } from '@main/features/artwork/artworkCacheMaintenanceService'
-import { ArtworkCacheMigrationService } from '@main/features/artwork/artworkCacheMigrationService'
-import { NativePlaybackService } from '@main/features/audio/nativePlaybackService'
-import { PlaybackSpectrumService } from '@main/features/audio/playbackSpectrumService'
-import { PlaybackFileCoordinator } from '@main/features/audio/playbackFileCoordinator'
-import { RendererReadLeaseOwner } from '@main/features/audio/rendererReadLeaseOwner'
-import { resolveAudioRuntimePaths } from '@main/features/audio/audioRuntimePaths'
-import { LibraryIncrementalImportService } from '@main/features/libraryScan/libraryIncrementalImportService'
-import { selectLibraryDirectory } from '@main/app/selectLibraryDirectory'
-import { createLibraryScanEvents } from './libraryScanEvents'
-import { LibraryScanService } from '@main/features/libraryScan/libraryScanService'
-import { LibraryScanSettlementHost } from '@main/features/libraryScan/libraryScanSettlementHost'
-import { MetadataRefreshService } from '@main/features/metadata/metadataRefreshService'
-import { MetadataWatchService } from '@main/features/metadata/metadataWatchService'
-import { logger } from '@main/logging/logger'
-import { exportDiagnostics } from '@main/logging/diagnosticExport'
-import { LibraryRepository } from '@main/repositories/libraryRepository'
-import { LibraryRootRepository } from '@main/repositories/libraryRootRepository'
-import { MetadataRefreshRepository } from '@main/repositories/metadataRefreshRepository'
-import { PlaylistRepository } from '@main/repositories/playlistRepository'
-import { PlayStatsRepository } from '@main/repositories/playStatsRepository'
-import { SmartPlaylistRepository } from '@main/repositories/smartPlaylistRepository'
-import { TrackRepository } from '@main/repositories/trackRepository'
-import { LibraryService } from '@main/services/libraryService'
-import { PlaybackResourceService } from '@main/services/playbackResourceService'
-import { PlaylistService } from '@main/services/playlistService'
-import { PlayStatsService } from '@main/services/playStatsService'
-import { SmartPlaylistService } from '@main/services/smartPlaylistService'
-import type Database from 'better-sqlite3'
 import type { WindowBehaviorController } from '@main/app/windowBehaviorController'
-import { registerLibraryIpcHandlers } from './registerLibraryIpcHandlers'
-import { registerMetadataIpcHandlers } from './registerMetadataIpcHandlers'
-import { registerPlaybackArchiveIpcHandlers } from './registerPlaybackArchiveIpcHandlers'
-import { registerPlaylistIpcHandlers } from './registerPlaylistIpcHandlers'
-import { createWriteAdmissionRegistrar } from './writeAdmissionRegistrar'
-import { createRendererEventSender } from './rendererEvents'
-import { createMetadataRefreshEvents } from './metadataRefreshEvents'
+import { getDatabasePath } from '@main/database/connection'
+import { exportDatabaseBackup, stageDatabaseRestore } from '@main/database/databaseBackupService'
+import { exportDiagnostics } from '@main/logging/diagnosticExport'
 import {
-  resolveTagRecoveryTrackIds,
-  runTagWriteRecovery,
-} from '@main/features/metadata/tagWriteRecovery'
+  registerLibraryIpcHandlers,
+  type LibraryIpcDependencies,
+} from './registerLibraryIpcHandlers'
 import {
-  createTrustedMainWindowSourcePolicy,
-  createValidatedIpcRegistrar,
-} from './validatedIpcRegistrar'
+  registerPlaylistIpcHandlers,
+  type PlaylistIpcDependencies,
+} from './registerPlaylistIpcHandlers'
+import {
+  registerPlaybackArchiveIpcHandlers,
+  type PlaybackArchiveIpcDependencies,
+} from './registerPlaybackArchiveIpcHandlers'
+import {
+  registerMetadataIpcHandlers,
+  type MetadataIpcDependencies,
+} from './registerMetadataIpcHandlers'
+import { registerBadgeAchievementIpcHandlers } from './registerBadgeAchievementIpcHandlers'
+import type { IpcHandlerRegistrar } from './validatedIpcRegistrar'
 
-export async function registerIpcHandlers(
-  db: Database.Database,
-  artworkCacheDir: string,
-  windowBehavior: WindowBehaviorController,
-  writeAdmission: DatabaseWriteAdmission,
-): Promise<{ shutdown(): Promise<void> }> {
-  const trackRepository = new TrackRepository(db)
-  const libraryRootRepository = new LibraryRootRepository(db)
-  const metadataRepository = new MetadataRefreshRepository(db)
-  await runTagWriteRecovery(
-    libraryRootRepository.list().map((root) => root.path),
-    (root) => trackRepository.getWatchRecoveryTracks(root).map((track) => track.filePath),
-    (path) =>
-      metadataRepository.queueTagRecoveryRefresh(
-        resolveTagRecoveryTrackIds(path, (audioPath) =>
-          trackRepository.getTrackIdsByPlaybackPath(audioPath),
-        ),
-      ),
-  )
-  metadataRepository.queueLegacyMetadataRecovery()
-  const sendToRenderer = createRendererEventSender(() => BrowserWindow.getAllWindows())
-  const audioPaths = resolveAudioRuntimePaths({
-    isPackaged: app.isPackaged,
-    appPath: app.getAppPath(),
-    resourcesPath: process.resourcesPath,
-  })
-  const libraryService = new LibraryService(
-    new LibraryRepository(db),
-    new TrackRepository(db),
-    new LibraryCatalogWorkerHost(db.name),
-  )
-  const scanEvents = createLibraryScanEvents(sendToRenderer)
-  const libraryScanService = new LibraryScanService(
-    db,
-    artworkCacheDir,
-    selectLibraryDirectory,
-    scanEvents,
-    undefined,
-    writeAdmission,
-    new LibraryScanSettlementHost(db, writeAdmission, scanEvents),
-  )
-  const playbackFileCoordinator = new PlaybackFileCoordinator({
-    getTrackFilePath: (trackId) => trackRepository.getFilePathById(trackId),
-  })
-  const metadataRefreshService = new MetadataRefreshService(
-    metadataRepository,
-    artworkCacheDir,
-    createMetadataRefreshEvents(sendToRenderer),
-    writeAdmission,
-  )
-  const incrementalImportService = new LibraryIncrementalImportService(
-    trackRepository,
-    artworkCacheDir,
-    scanEvents.changed,
-    writeAdmission,
-  )
+interface MainIpcDependencies {
+  db: Database.Database
+  windowBehavior: WindowBehaviorController
+  library: LibraryIpcDependencies
+  playlists: PlaylistIpcDependencies
+  playbackArchive: PlaybackArchiveIpcDependencies
+  metadata: MetadataIpcDependencies
+  badgeAchievements: Parameters<typeof registerBadgeAchievementIpcHandlers>[1]
+  onBadgeAchievementsChanged(): void
+}
 
-  const notifyLibraryChanged = (data: {
-    reason: 'play-stats-updated' | 'play-stats-reset'
-    trackIds: number[]
-    filePaths: string[]
-    playDate?: string
-  }) => sendToRenderer(ipcChannels.library.changed, data)
-  const playbackResources = new PlaybackResourceService({
-    tracks: trackRepository,
-    getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
-    files: playbackFileCoordinator,
-    writeAdmission,
-    libraryChanged: (event) => sendToRenderer(ipcChannels.library.changed, event),
-  })
-  const getAudioUrl = (trackId: number) => playbackResources.getAudioUrl(trackId)
-  const metadataWatchService = new MetadataWatchService(
-    libraryRootRepository,
-    trackRepository,
-    metadataRefreshService,
-    incrementalImportService,
-    (event) => sendToRenderer(ipcChannels.library.changed, event),
-    writeAdmission,
-  )
-
-  const artworkMaintenanceService = new ArtworkCacheMaintenanceService(
-    new ArtworkCacheMigrationService(db, artworkCacheDir, undefined, writeAdmission),
-    new ArtworkCacheGarbageCollector(db, artworkCacheDir, writeAdmission),
-    {
-      isScanActive: () => libraryScanService.isScanActive(),
-      isRefreshActive: () => metadataRefreshService.hasActiveJob(),
-      isImportActive: () => incrementalImportService.isImportActive(),
-    },
-  )
-  // Migrate legacy artwork caches in the background without blocking the window.
-  artworkMaintenanceService.scheduleStartupMaintenance()
-
-  // Pause watch flush during full scan so concurrent imports are not marked missing.
-  libraryScanService.setScanLifecycleHooks({
-    onStart: () =>
-      Promise.all([
-        metadataWatchService.pauseFlush(),
-        metadataRefreshService.pauseLegacyLyricsRecovery(),
-      ]).then(() => undefined),
-    onEnd: () => {
-      metadataWatchService.resumeFlush()
-      metadataRefreshService.resumeLegacyLyricsRecovery()
-      // A full scan re-derives all artwork keys — sweep the cache afterwards
-      // (gated internally against any writer still being active).
-      // The synchronous end hook returns before scan ownership is released.
-      queueMicrotask(() => {
-        void artworkMaintenanceService.runAfterScanGarbageCollection().catch((error) => {
-          logger.warn({ error }, 'Failed to run after-scan artwork garbage collection')
-        })
-      })
-    },
-  })
-
-  libraryScanService.setRootChangeHooks({
-    onStart: () =>
-      Promise.all([
-        metadataWatchService.pauseFlush(),
-        metadataRefreshService.pauseLegacyLyricsRecovery(),
-      ]).then(() => undefined),
-    onEnd: () => {
-      metadataWatchService.syncRoots()
-      metadataWatchService.resumeFlush()
-      metadataRefreshService.resumeLegacyLyricsRecovery()
-    },
-  })
-
-  const playStatsRepository = new PlayStatsRepository(db)
-  const badgeAchievementRepository = new BadgeAchievementRepository(db)
-  const playStatsService = new PlayStatsService(playStatsRepository, () =>
-    resetListeningHistory(db, playStatsRepository, badgeAchievementRepository),
-  )
-  const playlistRepository = new PlaylistRepository(db)
-  const smartPlaylistRepository = new SmartPlaylistRepository(db)
-  const publishPlaylistChange = (event: PlaylistChangedEvent) =>
-    sendToRenderer(ipcChannels.playlists.changed, event)
-  const smartPlaylistService = new SmartPlaylistService(
-    smartPlaylistRepository,
-    trackRepository,
-    publishPlaylistChange,
-    () => libraryService.getTracks(),
-  )
-  const playlistService = new PlaylistService(
-    playlistRepository,
-    smartPlaylistRepository,
-    publishPlaylistChange,
-  )
-
-  const getSmartTrackCounts = async () =>
-    new Map(
-      (await smartPlaylistService.listTrackCountsAsync()).map(
-        (item) => [item.playlistId, item.trackCount] as const,
-      ),
-    )
-
-  const rendererEntry = process.env.ELECTRON_RENDERER_URL
-    ? process.env.ELECTRON_RENDERER_URL
-    : join(__dirname, '../renderer/index.html')
-  const electronIpcRegistrar = createValidatedIpcRegistrar({
-    register: (channel, listener) => ipcMain.handle(channel, listener),
-    isTrustedSender: createTrustedMainWindowSourcePolicy({
-      fromWebContents: (sender) => BrowserWindow.fromWebContents(sender),
-      isAllowedWindow: (window) => isRegisteredMainWindow(window as Electron.BrowserWindow),
-      isTrustedRendererUrl: (url) => isTrustedRendererUrl(url, rendererEntry),
-    }),
-  })
-  const writeIpcRegistrar = createWriteAdmissionRegistrar(electronIpcRegistrar, writeAdmission)
-
-  const rendererShutdown = createRendererShutdownBarrier((message) => logger.warn(message))
-  electronIpcRegistrar.handle(ipcChannels.app.shutdownReady, (event, payload) => {
-    rendererShutdown.acknowledge(event.sender.id, payload.ok)
-  })
-
-  metadataWatchService.start()
-  metadataWatchService.enqueueRestoredPaths(metadataRepository.listPendingTagRecoveryPaths())
-  metadataRefreshService.startLegacyLyricsRecovery()
-  const resolvePlaybackTrack = (trackId: number) => playbackResources.resolveTrack(trackId)
-  const spectrum = new PlaybackSpectrumService({
-    ffmpegPath: audioPaths.ffmpegPath,
-    resolveTrack: resolvePlaybackTrack,
-    coordinator: playbackFileCoordinator,
-    emit: (frame) => sendToRenderer(ipcChannels.playback.spectrumFrame, frame),
-    warn: (error) => logger.warn({ error }, 'Playback spectrum analysis failed'),
-  })
-  const spectrumOwners = new WeakSet<Electron.WebContents>()
-  electronIpcRegistrar.handle(ipcChannels.playback.spectrumSubscribe, (event, request) => {
-    if (!spectrumOwners.has(event.sender)) {
-      spectrumOwners.add(event.sender)
-      event.sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) void spectrum.dispose()
-      })
-      event.sender.once('destroyed', () => {
-        void spectrum.dispose()
-      })
-      event.sender.on('render-process-gone', () => {
-        void spectrum.dispose()
-      })
-    }
-    return spectrum.subscribe(request, nativePlayback.getSpectrumSource())
-  })
-  const nativePlayback = new NativePlaybackService({
-    ...audioPaths,
-    isLiveAlbum: (trackId) => trackRepository.isLiveAlbum(trackId),
-    resolveTrack: resolvePlaybackTrack,
-    coordinator: playbackFileCoordinator,
-    emit: (event) => {
-      sendToRenderer(ipcChannels.playback.nativeEvent, event)
-      spectrum.syncNative(nativePlayback.getSpectrumSource())
-    },
-    warn: (error) => logger.warn({ error }, 'Native playback operation failed'),
-    onBoundaryStatus: (event) => logger.debug(event, 'Digital silence boundary analysis'),
-  })
-  const nativeOwners = new WeakSet<Electron.WebContents>()
-  electronIpcRegistrar.handle(ipcChannels.playback.nativeAvailability, () => {
-    const available = existsSync(audioPaths.mpvPath)
-    return { available, ...(!available ? { reason: 'mpv runtime is not installed' } : {}) }
-  })
-  electronIpcRegistrar.handle(ipcChannels.playback.nativeCommand, (event, request) => {
-    if (!nativeOwners.has(event.sender)) {
-      nativeOwners.add(event.sender)
-      event.sender.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-        if (isMainFrame && !isInPlace) nativePlayback.dispose()
-      })
-      event.sender.once('destroyed', () => nativePlayback.dispose())
-      event.sender.on('render-process-gone', () => nativePlayback.dispose())
-    }
-    return nativePlayback.command(request)
-  })
-
-  const rendererLeaseOwners = new RendererReadLeaseOwner(playbackFileCoordinator)
-  electronIpcRegistrar.handle(ipcChannels.playback.acquireReadLease, async (event, payload) => {
-    const filePath = trackRepository.getFilePathById(payload.trackId)
-    if (!filePath) throw new Error(`Audio file not found for track ${payload.trackId}`)
-    return rendererLeaseOwners.acquire(event.sender, filePath)
-  })
-  electronIpcRegistrar.handle(ipcChannels.playback.releaseReadLease, (event, payload) => {
-    rendererLeaseOwners.release(event.sender, payload.leaseId)
-    return { ok: true }
-  })
-
+export function registerIpcHandlers(
+  electronIpcRegistrar: IpcHandlerRegistrar,
+  writeIpcRegistrar: IpcHandlerRegistrar,
+  dependencies: MainIpcDependencies,
+): void {
+  const { db, windowBehavior } = dependencies
   electronIpcRegistrar.handle(ipcChannels.app.claimCdStartupEntry, claimCdStartupEntry)
   electronIpcRegistrar.handle(ipcChannels.app.setLocale, (_event, payload) => {
     setNativeUiLocale(payload.locale)
@@ -397,85 +140,13 @@ export async function registerIpcHandlers(
     return { isMaximized: window.isMaximized() }
   })
 
-  registerLibraryIpcHandlers(electronIpcRegistrar, {
-    libraryService,
-    libraryScanService,
-    metadataWatchService,
-    revealInExplorer: {
-      getFilePathById: (trackId) => trackRepository.getFilePathById(trackId),
-      getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
-      stat,
-      showItemInFolder: (filePath) => {
-        shell.showItemInFolder(filePath)
-      },
-      openPath: (directoryPath) => shell.openPath(directoryPath),
-    },
-  })
-  registerPlaylistIpcHandlers(writeIpcRegistrar, {
-    playlistService,
-    smartPlaylistService,
-    getSmartTrackCounts,
-  })
-  registerBadgeAchievementIpcHandlers(writeIpcRegistrar, badgeAchievementRepository, () =>
-    sendToRenderer(ipcChannels.archive.badgeAchievementsChanged, undefined),
+  registerLibraryIpcHandlers(electronIpcRegistrar, dependencies.library)
+  registerPlaylistIpcHandlers(writeIpcRegistrar, dependencies.playlists)
+  registerBadgeAchievementIpcHandlers(
+    writeIpcRegistrar,
+    dependencies.badgeAchievements,
+    dependencies.onBadgeAchievementsChanged,
   )
-  registerPlaybackArchiveIpcHandlers(writeIpcRegistrar, {
-    libraryService,
-    playStatsService,
-    getAudioUrl,
-    notifyLibraryChanged,
-  })
-  registerMetadataIpcHandlers(writeIpcRegistrar, {
-    metadataRefreshService,
-  })
-
-  return {
-    async shutdown() {
-      // Stop producers before asking renderers to flush final listening evidence.
-      // They may resume each other during scan cleanup, so stop is idempotent.
-      const producers = await Promise.allSettled([
-        artworkMaintenanceService.shutdown(),
-        libraryScanService.shutdown(),
-        writeAdmission.stopExclusive(),
-        metadataRefreshService.shutdown(),
-        metadataWatchService.stop(),
-      ])
-      const producerFailures = producers.filter((result) => result.status === 'rejected')
-      if (producerFailures.length > 0) {
-        throw new AggregateError(
-          producerFailures.map((result) => result.reason),
-          'Unable to stop library writers',
-        )
-      }
-      await rendererShutdown.prepare(
-        BrowserWindow.getAllWindows()
-          .filter((window) => isRegisteredMainWindow(window))
-          .map((window) => ({
-            id: window.webContents.id,
-            isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
-            send: () => window.webContents.send(ipcChannels.app.prepareShutdown),
-          })),
-      )
-      rendererLeaseOwners.dispose()
-      const early = await Promise.allSettled([electronIpcRegistrar.shutdown()])
-      const library = await Promise.allSettled([
-        Promise.resolve().then(() => libraryService.dispose()),
-      ])
-      const playback = await Promise.allSettled([
-        spectrum.dispose(),
-        Promise.resolve().then(() => nativePlayback.dispose()),
-      ])
-      const failures = [...early, ...library, ...playback].filter(
-        (result) => result.status === 'rejected',
-      )
-      if (failures.length > 0) {
-        throw new AggregateError(
-          failures.map((result) => result.reason),
-          'Service shutdown failed',
-        )
-      }
-      await writeAdmission.drain()
-      writeAdmission.stopAccepting()
-    },
-  }
+  registerPlaybackArchiveIpcHandlers(writeIpcRegistrar, dependencies.playbackArchive)
+  registerMetadataIpcHandlers(writeIpcRegistrar, dependencies.metadata)
 }

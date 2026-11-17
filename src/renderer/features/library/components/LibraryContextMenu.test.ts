@@ -156,7 +156,6 @@ async function mountInteractiveMenu(
     getTrackById: () => null,
     getAlbumGroupByTrackId: () => null,
     currentTrackId: () => null,
-    selectedTrackId: () => null,
     onTrackActivated: vi.fn(),
     playTrackFromQueue: vi.fn(),
     insertTrackAfterCurrent: vi.fn(),
@@ -299,6 +298,75 @@ describe('LibraryContextMenu cover-view availability', () => {
     await harness.key('Enter')
     expect(harness.switchView).toHaveBeenCalledExactlyOnceWith(options.target)
   })
+})
+
+describe('LibraryContextMenu submenu navigation', () => {
+  it('wraps, jumps to endpoints, and skips the disabled create action', async () => {
+    const harness = await mountInteractiveMenu(vi.fn())
+    await harness.openPlaylistSubmenu()
+    await harness.key('ArrowDown')
+    expect(textContent(focused!)).toContain('library.contextMenu.createPlaylist')
+    await harness.key('ArrowUp')
+    expect(textContent(focused!)).toContain('Night')
+    await harness.key('Home')
+    expect(textContent(focused!)).toContain('library.contextMenu.createPlaylist')
+    await harness.key('End')
+    expect(textContent(focused!)).toContain('Night')
+
+    harness.menu.isCreatingPlaylistFromMenu.value = true
+    await harness.settle()
+    for (const key of ['Home', 'ArrowDown', 'ArrowUp', 'End']) {
+      await harness.key(key)
+      expect(textContent(focused!)).toContain('Night')
+    }
+    await harness.key('ArrowLeft')
+    expect(focused?.props['data-context-main-index']).toBe('2')
+    expect(harness.menu.contextMenu.value).not.toBeNull()
+  })
+
+  it.each([
+    ['ArrowDown', 'Night'],
+    ['ArrowUp', 'Dawn'],
+    ['Home', 'library.contextMenu.createPlaylist'],
+    ['End', 'Dawn'],
+  ])('preserves invalid-index recovery for %s after a late hover', async (key, expected) => {
+    const harness = await mountInteractiveMenu(vi.fn())
+    const night = harness.menu.regularPlaylistItems.value[0]
+    harness.menu.regularPlaylistItems.value = [
+      night,
+      { ...night, id: 10, name: 'Dawn' },
+      { ...night, id: 11, name: 'Old' },
+    ]
+    await harness.settle()
+    await harness.openPlaylistSubmenu()
+    await harness.key('End')
+    const lateHover = focused!.props.onMouseenter as () => void
+    harness.menu.regularPlaylistItems.value = harness.menu.regularPlaylistItems.value.slice(0, 2)
+    await harness.settle()
+    expect(textContent(focused!)).toContain('library.contextMenu.createPlaylist')
+    // Simulate an already queued hover from the removed row before the next key.
+    lateHover()
+    await harness.key(key)
+    expect(textContent(focused!)).toContain(expected)
+  })
+
+  it.each(['ArrowLeft', 'Escape'])(
+    'can leave a submenu with no enabled items using %s',
+    async (key) => {
+      const harness = await mountInteractiveMenu(vi.fn())
+      await harness.openPlaylistSubmenu()
+      harness.menu.isCreatingPlaylistFromMenu.value = true
+      harness.menu.playlistLoading.value = true
+      await harness.settle()
+      await harness.key('ArrowDown')
+      await harness.key('Enter')
+      expect(harness.menu.contextMenu.value).not.toBeNull()
+      await harness.key(key)
+      expect(focused?.props['data-context-main-index']).toBe('2')
+      await harness.key('Escape')
+      expect(harness.menu.contextMenu.value).toBeNull()
+    },
+  )
 })
 
 describe('LibraryContextMenu add result events and keyboard navigation', () => {

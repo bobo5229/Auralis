@@ -95,7 +95,7 @@ export default defineConfig({
     'queue-item-active': '',
     'queue-item-cover':
       'h-10 w-10 shrink-0 overflow-hidden rounded-[var(--auralis-queue-cover-radius)] bg-[var(--auralis-border-subtle)]',
-    'queue-item-title': 'truncate text-sm font-semibold text-[var(--auralis-text)]',
+    'queue-item-title': 'truncate text-sm font-medium text-[var(--auralis-text)]',
     'queue-item-subtitle': 'truncate text-xs text-[var(--auralis-text-muted)]',
     'queue-empty': 'flex h-28 items-center justify-center text-sm text-[var(--auralis-text-faint)]',
     'playback-mode-menu':
@@ -123,8 +123,6 @@ export default defineConfig({
     /* height+min-height 固定行盒，与 getAlbumGroupEstimatedHeight 共用行高指标。 */
     'cover-track-row':
       'relative grid grid-cols-[40px_minmax(0,1.4fr)_minmax(110px,1fr)_80px] gap-x-3 items-center px-3 h-[var(--library-cover-track-row-height)] min-h-[var(--library-cover-track-row-height)] rounded-md cursor-pointer transition-colors hover:bg-[var(--auralis-control-hover-bg)]',
-    'cover-track-row--playing':
-      'bg-[var(--auralis-song-row-now-playing-bg)] hover:bg-[var(--auralis-song-row-now-playing-bg)]',
     'lyric-active': 'text-[var(--auralis-lyrics-active)] font-semibold text-[24px] leading-9 py-3',
     'lyric-inactive':
       'text-[var(--auralis-lyrics-inactive)] font-semibold text-[24px] leading-9 py-3',

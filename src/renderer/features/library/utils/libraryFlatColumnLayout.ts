@@ -63,7 +63,7 @@ export function getVisibleLibraryFlatColumnIds(
   const width = Number.isFinite(containerWidth) ? Math.max(0, containerWidth) : 0
   const columns: LibraryFlatColumnId[] = ['artwork', 'title', 'artist', 'album']
   if (showPlayCount) columns.push('play-count')
-  columns.push('duration')
+  else columns.push('duration')
 
   if (width <= 560) columns.splice(columns.indexOf('album'), 1)
   if (width <= 440) columns.splice(columns.indexOf('artist'), 1)
@@ -177,8 +177,8 @@ export function resolveLibraryFlatColumnLayout(input: {
   } else {
     widths.artist = LIBRARY_FLAT_COLUMN_MIN_WIDTHS.artist
   }
-  widths.duration = isCompact && input.showPlayCount ? 48 : 56
-  widths['play-count'] = 80
+  widths.duration = 56
+  widths['play-count'] = isCompact ? 96 : 112
 
   const fixedColumns = visibleColumnIds.filter((column) => (weights[column] ?? 0) <= 0)
   const fixedWidth = fixedColumns.reduce((sum, column) => sum + widths[column], 0)

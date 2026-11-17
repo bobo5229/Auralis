@@ -3,6 +3,7 @@ import { effectScope, markRaw, nextTick, reactive, ref } from 'vue'
 import { createCdStage } from '../utils/cdStageController'
 import { useCdRoomScene } from './useCdRoomScene'
 import { stageClock } from '../utils/cdStageTestSupport'
+import { createCdDiscProjection } from '../utils/cdDiscProjection'
 
 vi.mock('@renderer/shared/animation/motion', async () => {
   const { stageClock } = await import('../utils/cdStageTestSupport')
@@ -132,6 +133,25 @@ afterEach(() => {
 })
 
 describe('useCdRoomScene', () => {
+  it('passes stage projection snapshots to lyrics and clears them on disposal', () => {
+    const f = fixture()
+    f.scene.mount()
+    const projection = createCdDiscProjection({
+      cx: 600,
+      cy: 360,
+      scale: 1,
+      rotation: { x: 9, y: -42, z: 24 },
+      hover: { x: 0, y: 0 },
+    })
+    f.focusOptions().projectionChange!(projection)
+    expect(f.scene.discProjection.value).toBe(projection)
+    f.focusOptions().projectionChange!(null)
+    expect(f.scene.discProjection.value).toBeNull()
+    f.focusOptions().projectionChange!(projection)
+    f.scene.dispose(false)
+    expect(f.scene.discProjection.value).toBeNull()
+  })
+
   it('fades at the old dock before movement and reveals at the new dock only after settling', async () => {
     const f = fixture()
     const info = markRaw(new ElementStub())

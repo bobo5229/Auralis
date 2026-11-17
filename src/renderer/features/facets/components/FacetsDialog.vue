@@ -668,14 +668,18 @@ onBeforeUnmount(() => {
   background: var(--auralis-control-hover-bg);
 }
 
-.facet-option-active,
-.facet-option-active:hover:not(:disabled) {
+.facet-option-active {
   color: var(--auralis-text);
-  background: var(--auralis-control-active-bg);
+  background: var(--auralis-selection-bg);
   font-weight: 600;
 }
 
+.facet-option-active:hover:not(:disabled) {
+  background: var(--auralis-selection-hover-bg);
+}
+
 .facet-option-affordance {
+  color: var(--auralis-selection-indicator);
   display: grid;
   place-items: center;
   width: 14px;

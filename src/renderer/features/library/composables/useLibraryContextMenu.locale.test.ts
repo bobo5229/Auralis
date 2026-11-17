@@ -28,7 +28,6 @@ describe('localized library menu feedback', () => {
       getTrackById: () => null,
       getAlbumGroupByTrackId: () => null,
       currentTrackId: () => null,
-      selectedTrackId: () => null,
       onTrackActivated: vi.fn(),
       playTrackFromQueue: vi.fn(),
       insertTrackAfterCurrent: vi.fn(),

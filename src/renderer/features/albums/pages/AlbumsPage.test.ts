@@ -605,15 +605,34 @@ describe('AlbumsPage layout transition participant', () => {
 })
 
 describe('AlbumsPage page parameter entry', () => {
-  it('keeps the parameter entry without the removed search controls', async () => {
+  it('places parameters after the last artist letter without a separate toolbar', async () => {
     await mountPage(true)
     await setAlbums(4)
     expect(find('library-search-input')).toBeUndefined()
     const trigger = find('page-parameter-trigger')!
     expect(trigger).toBeDefined()
+    const buttons = find('main-artist-index')!.children.filter((child) => child.tagName === 'button')
+    expect(buttons.at(-1)).toBe(trigger)
+    expect(buttons.at(-2)?.text).toBe('#')
+    expect(find('albums-toolbar')).toBeUndefined()
     ;(trigger.props.onClick as (event: object) => void)({ currentTarget: trigger })
     expect(parameters!.open.value).toBe(true)
     await settle()
+    parameters!.close()
+    await settle()
+    expect(doc.activeElement).toBe(trigger)
+  })
+
+  it('keeps the index parameter entry available when the catalog becomes empty', async () => {
+    await mountPage(true)
+    await setAlbums(4)
+    await setAlbums(0)
+    const trigger = find('page-parameter-trigger')!
+    expect(trigger).toBeDefined()
+    expect(trigger.parent).toBe(find('main-artist-index'))
+    expect(find('albums-scroll')).toBeUndefined()
+    ;(trigger.props.onClick as (event: object) => void)({ currentTarget: trigger })
+    expect(parameters!.open.value).toBe(true)
     parameters!.close()
     await settle()
     expect(doc.activeElement).toBe(trigger)

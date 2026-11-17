@@ -1,43 +1,42 @@
 import { computed, ref } from 'vue'
 import type { TrackListItem } from '@shared/types/libraryScan'
-import type { AddPlaylistTracksResult, SidebarPlaylistItem } from '@shared/types/playlist'
 import { rendererDiagnostics } from '@renderer/shared/diagnostics/rendererDiagnostics'
 import type { LibraryAlbumGroup } from '../types/libraryAlbumGroup'
 import type {
   LibraryContextMenuAnchor,
   LibraryContextMenuSource,
   LibraryContextMenuState,
-  LibraryPlaylistFeedback,
   LibraryRevealFeedback,
   LibraryRevealRequest,
 } from '../types/libraryInteraction'
 import type { LibraryFocusTarget } from '../types/libraryInteraction'
+import {
+  useLibraryContextMenuPlaylists,
+  type LibraryContextMenuPlaylistServices,
+} from './useLibraryContextMenuPlaylists'
 
-export function useLibraryContextMenu(options: {
-  tracks: { readonly value: TrackListItem[] }
-  isScopedPlaylist: () => boolean
-  getTrackById: (trackId: number) => TrackListItem | null
-  getAlbumGroupByTrackId: (trackId: number) => LibraryAlbumGroup | null
-  getAlbumTracksByTrackId?: (trackId: number) => readonly TrackListItem[]
-  currentTrackId: () => number | null
-  selectedTrackId: () => number | null
-  onTrackActivated: (trackId: number) => void
-  playTrackFromQueue: (
-    queue: TrackListItem[],
-    trackId: number,
-    playOptions?: { shufflePool?: TrackListItem[] },
-  ) => void | Promise<void>
-  insertTrackAfterCurrent: (track: TrackListItem) => void
-  insertTracksAfterCurrent: (tracks: TrackListItem[]) => void
-  scrollToTrackById: (trackId: number) => Promise<void>
-  setViewSwitchReturnTarget: (target: LibraryFocusTarget) => void
-  restoreFocus: (target: LibraryFocusTarget, scroll: boolean) => Promise<void>
-  t: (key: string, values?: Record<string, unknown>) => string
-  listSidebarItems: () => Promise<SidebarPlaylistItem[]>
-  createPlaylist: () => Promise<{ id: number; name: string }>
-  addTracksToPlaylist: (playlistId: number, trackIds: number[]) => Promise<AddPlaylistTracksResult>
-  revealInExplorer: LibraryRevealRequest
-}) {
+export function useLibraryContextMenu(
+  options: LibraryContextMenuPlaylistServices & {
+    tracks: { readonly value: TrackListItem[] }
+    isScopedPlaylist: () => boolean
+    getTrackById: (trackId: number) => TrackListItem | null
+    getAlbumGroupByTrackId: (trackId: number) => LibraryAlbumGroup | null
+    getAlbumTracksByTrackId?: (trackId: number) => readonly TrackListItem[]
+    currentTrackId: () => number | null
+    onTrackActivated: (trackId: number) => void
+    playTrackFromQueue: (
+      queue: TrackListItem[],
+      trackId: number,
+      playOptions?: { shufflePool?: TrackListItem[] },
+    ) => void | Promise<void>
+    insertTrackAfterCurrent: (track: TrackListItem) => void
+    insertTracksAfterCurrent: (tracks: TrackListItem[]) => void
+    scrollToTrackById: (trackId: number) => Promise<void>
+    setViewSwitchReturnTarget: (target: LibraryFocusTarget) => void
+    restoreFocus: (target: LibraryFocusTarget, scroll: boolean) => Promise<void>
+    revealInExplorer: LibraryRevealRequest
+  },
+) {
   const contextMenu = ref<LibraryContextMenuState | null>(null)
   // 菜单选中态只在菜单打开期间生效，不写入播放器的持久选择。
   const contextSelectedTrackId = computed(() =>
@@ -48,48 +47,26 @@ export function useLibraryContextMenu(options: {
       ? (options.getAlbumGroupByTrackId(contextMenu.value.trackId)?.key ?? null)
       : null,
   )
-  const highlightedTrackId = computed(
-    () => contextSelectedTrackId.value ?? options.selectedTrackId(),
-  )
-  const regularPlaylistItems = ref<SidebarPlaylistItem[]>([])
-  const feedbackSource = ref<{
-    playlistId: number | null
-    name: string
-    kind: LibraryPlaylistFeedback['kind']
-    key: string
-    count?: number
-    unavailable?: number
-  } | null>(null)
   const revealFeedback = ref<LibraryRevealFeedback | null>(null)
-  const addToPlaylistFeedback = computed<LibraryPlaylistFeedback | null>(() =>
-    feedbackSource.value
-      ? {
-          playlistId: feedbackSource.value.playlistId,
-          kind: feedbackSource.value.kind,
-          message: options.t(`library.contextMenu.${feedbackSource.value.key}`, {
-            name: feedbackSource.value.name,
-            count: feedbackSource.value.count,
-            unavailable: feedbackSource.value.unavailable,
-          }),
-        }
-      : null,
-  )
-  const isCreatingPlaylistFromMenu = ref(false)
-  const playlistLoading = ref(false)
-  const playlistLoadFailed = ref(false)
-  const playlistLoadError = computed(() =>
-    playlistLoadFailed.value ? options.t('library.contextMenu.playlistLoadError') : null,
-  )
-  let addToPlaylistFeedbackTimer: number | null = null
   let disposed = false
-  let playlistLoadRevision = 0
-  let playlistOperationRevision = 0
   let revealRevision = 0
   let revealInFlight = false
 
   function ownsMenu(origin: LibraryContextMenuState | null): boolean {
     return !disposed && origin !== null && contextMenu.value === origin
   }
+
+  const playlists = useLibraryContextMenuPlaylists({
+    t: options.t,
+    listSidebarItems: options.listSidebarItems,
+    createPlaylist: options.createPlaylist,
+    addTracksToPlaylist: options.addTracksToPlaylist,
+    getMenu: () => contextMenu.value,
+    ownsMenu,
+    getTrackIds: getContextMenuTrackIds,
+    onOperationStart: invalidateReveal,
+    closeMenu: closeContextMenu,
+  })
 
   const contextMenuAnchor = computed<LibraryContextMenuAnchor>(() => ({
     clientX: contextMenu.value?.anchor.clientX ?? 0,
@@ -110,14 +87,6 @@ export function useLibraryContextMenu(options: {
     return track?.album || options.t('library.missing.album')
   })
 
-  function clearAddToPlaylistFeedback(): void {
-    if (addToPlaylistFeedbackTimer !== null) {
-      window.clearTimeout(addToPlaylistFeedbackTimer)
-      addToPlaylistFeedbackTimer = null
-    }
-    feedbackSource.value = null
-  }
-
   function invalidateReveal(): void {
     revealRevision++
     revealFeedback.value = null
@@ -125,12 +94,8 @@ export function useLibraryContextMenu(options: {
   }
 
   function closeContextMenu(handoffTarget?: 'view-switch'): void {
-    clearAddToPlaylistFeedback()
+    playlists.reset()
     invalidateReveal()
-    playlistOperationRevision++
-    playlistLoadRevision++
-    playlistLoading.value = false
-    isCreatingPlaylistFromMenu.value = false
     if (!contextMenu.value) return
 
     const target: LibraryFocusTarget = {
@@ -148,28 +113,6 @@ export function useLibraryContextMenu(options: {
     }
   }
 
-  async function loadRegularPlaylistItems(): Promise<void> {
-    if (disposed) return
-    const revision = ++playlistLoadRevision
-    playlistLoading.value = true
-    playlistLoadFailed.value = false
-    try {
-      const items = await options.listSidebarItems()
-      if (disposed || revision !== playlistLoadRevision) return
-      regularPlaylistItems.value = items.filter((item) => item.kind === 'playlist')
-    } catch (error) {
-      if (disposed || revision !== playlistLoadRevision) return
-      rendererDiagnostics.error({
-        scope: 'library.context-menu',
-        message: 'Failed to load playlists',
-        cause: error,
-      })
-      playlistLoadFailed.value = true
-    } finally {
-      if (!disposed && revision === playlistLoadRevision) playlistLoading.value = false
-    }
-  }
-
   function onOpenContextMenu(
     trackId: number,
     event: MouseEvent,
@@ -177,10 +120,8 @@ export function useLibraryContextMenu(options: {
     openReason: 'pointer' | 'keyboard' = 'pointer',
   ): void {
     if (disposed) return
-    clearAddToPlaylistFeedback()
+    playlists.reset()
     invalidateReveal()
-    playlistOperationRevision++
-    isCreatingPlaylistFromMenu.value = false
     options.onTrackActivated(trackId)
     contextMenu.value = {
       trackId,
@@ -192,7 +133,7 @@ export function useLibraryContextMenu(options: {
         openReason,
       },
     }
-    void loadRegularPlaylistItems()
+    void playlists.loadRegularPlaylistItems()
   }
 
   function onOpenAlbumArtworkContextMenu(
@@ -280,98 +221,6 @@ export function useLibraryContextMenu(options: {
     await options.scrollToTrackById(currentTrackId)
   }
 
-  async function addContextTracksToPlaylist(
-    playlistId: number,
-    playlistName: string,
-    trackIds: number[],
-    origin: LibraryContextMenuState | null,
-    revision: number,
-  ): Promise<void> {
-    const result = await options.addTracksToPlaylist(playlistId, trackIds)
-    if (!ownsMenu(origin) || revision !== playlistOperationRevision) return
-    const key = !result.playlistExists
-      ? 'playlistNotFound'
-      : result.unavailableCount > 0
-        ? result.addedCount > 0
-          ? 'addedPartial'
-          : 'tracksUnavailable'
-        : result.addedCount > 0
-          ? 'addedSuccess'
-          : result.alreadyPresentCount > 0
-            ? 'alreadyInPlaylist'
-            : 'tracksUnavailable'
-    const kind = key === 'addedSuccess' ? 'success' : key === 'alreadyInPlaylist' ? 'info' : 'error'
-    feedbackSource.value = {
-      playlistId,
-      name: playlistName,
-      kind,
-      key,
-      count: result.addedCount,
-      unavailable: result.unavailableCount,
-    }
-    if (kind === 'error') {
-      if (!result.playlistExists) await loadRegularPlaylistItems()
-      return
-    }
-    addToPlaylistFeedbackTimer = window.setTimeout(() => {
-      addToPlaylistFeedbackTimer = null
-      if (ownsMenu(origin) && revision === playlistOperationRevision) closeContextMenu()
-    }, 1200)
-  }
-
-  function reportPlaylistOperationError(
-    error: unknown,
-    origin: LibraryContextMenuState | null,
-    revision: number,
-  ): void {
-    rendererDiagnostics.error({
-      scope: 'library.context-menu',
-      message: 'Failed to add tracks to playlist',
-      cause: error,
-    })
-    if (!ownsMenu(origin) || revision !== playlistOperationRevision) return
-    feedbackSource.value = { playlistId: null, name: '', kind: 'error', key: 'playlistAddError' }
-  }
-
-  async function onAddContextTracksToPlaylist(playlist: SidebarPlaylistItem): Promise<void> {
-    const trackIds = getContextMenuTrackIds()
-    if (trackIds.length === 0) return
-    const origin = contextMenu.value
-    const revision = ++playlistOperationRevision
-    clearAddToPlaylistFeedback()
-    invalidateReveal()
-    try {
-      await addContextTracksToPlaylist(playlist.id, playlist.name, trackIds, origin, revision)
-    } catch (error) {
-      reportPlaylistOperationError(error, origin, revision)
-    }
-  }
-
-  async function onCreatePlaylistAndAddContextTracks(): Promise<void> {
-    if (isCreatingPlaylistFromMenu.value) return
-
-    const trackIds = getContextMenuTrackIds()
-    if (trackIds.length === 0) return
-
-    const origin = contextMenu.value
-    const revision = ++playlistOperationRevision
-    clearAddToPlaylistFeedback()
-    invalidateReveal()
-    isCreatingPlaylistFromMenu.value = true
-    try {
-      const playlist = await options.createPlaylist()
-      await addContextTracksToPlaylist(playlist.id, playlist.name, trackIds, origin, revision)
-      if (ownsMenu(origin) && revision === playlistOperationRevision)
-        await loadRegularPlaylistItems()
-    } catch (error) {
-      reportPlaylistOperationError(error, origin, revision)
-      if (ownsMenu(origin) && revision === playlistOperationRevision)
-        await loadRegularPlaylistItems()
-    } finally {
-      if (ownsMenu(origin)) isCreatingPlaylistFromMenu.value = false
-    }
-  }
-
   async function onRevealInExplorer(): Promise<void> {
     const origin = contextMenu.value
     if (!origin || revealInFlight) return
@@ -385,7 +234,7 @@ export function useLibraryContextMenu(options: {
     }
 
     const revision = ++revealRevision
-    clearAddToPlaylistFeedback()
+    playlists.clearAddToPlaylistFeedback()
     revealFeedback.value = null
     revealInFlight = true
     try {
@@ -417,13 +266,10 @@ export function useLibraryContextMenu(options: {
 
   function dispose(): void {
     disposed = true
-    playlistLoadRevision++
     revealRevision++
     revealInFlight = false
     contextMenu.value = null
-    playlistLoading.value = false
-    isCreatingPlaylistFromMenu.value = false
-    clearAddToPlaylistFeedback()
+    playlists.dispose()
     revealFeedback.value = null
   }
 
@@ -431,26 +277,25 @@ export function useLibraryContextMenu(options: {
     contextMenu,
     contextSelectedTrackId,
     contextSelectedAlbumKey,
-    highlightedTrackId,
     contextMenuAnchor,
     contextMenuTrackTitle,
     contextMenuAlbumTitle,
-    regularPlaylistItems,
-    addToPlaylistFeedback,
+    regularPlaylistItems: playlists.regularPlaylistItems,
+    addToPlaylistFeedback: playlists.addToPlaylistFeedback,
     revealFeedback,
-    playlistLoading,
-    playlistLoadError,
-    isCreatingPlaylistFromMenu,
+    playlistLoading: playlists.playlistLoading,
+    playlistLoadError: playlists.playlistLoadError,
+    isCreatingPlaylistFromMenu: playlists.isCreatingPlaylistFromMenu,
     closeContextMenu,
     onOpenContextMenu,
     onOpenAlbumArtworkContextMenu,
     onContextMenuPlay,
     onContextMenuInsert,
     onLocateCurrentTrack,
-    onAddContextTracksToPlaylist,
-    onCreatePlaylistAndAddContextTracks,
+    onAddContextTracksToPlaylist: playlists.onAddContextTracksToPlaylist,
+    onCreatePlaylistAndAddContextTracks: playlists.onCreatePlaylistAndAddContextTracks,
     onRevealInExplorer,
-    loadRegularPlaylistItems,
+    loadRegularPlaylistItems: playlists.loadRegularPlaylistItems,
     dispose,
   }
 }

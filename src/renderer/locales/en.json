@@ -562,6 +562,7 @@
   },
   "library": {
     "playCount": "{count} plays | {count} play | {count} plays",
+    "playCountUnit": "plays | play | plays",
     "recentAdded": {
       "custom": "Custom…",
       "recent": "Last",

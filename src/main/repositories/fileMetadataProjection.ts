@@ -15,7 +15,9 @@ export function prepareFileMetadataProjection(db: Database.Database) {
   const sync = db.prepare(`UPDATE track_metadata SET
     (title,artist_display,album_title,album_artist_display,genre_display,year,release_date)=
       (SELECT title,artist,album,album_artist,genre,year,release_date FROM tracks WHERE id=track_metadata.track_id)
-    WHERE track_id=? AND source='file_tag' AND override_mask=0`)
+    WHERE track_id=? AND source='file_tag' AND override_mask=0
+      AND (title,artist_display,album_title,album_artist_display,genre_display,year,release_date)
+        IS NOT (SELECT title,artist,album,album_artist,genre,year,release_date FROM tracks WHERE id=track_metadata.track_id)`)
   const effective = db.prepare(
     `SELECT artist,album_artist AS albumArtist FROM library_track_display WHERE id=?`,
   )

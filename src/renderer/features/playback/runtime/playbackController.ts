@@ -1,9 +1,5 @@
 import { ListeningProgressTracker } from '../core/listeningProgressTracker'
-import { reactive, readonly, ref, toRaw, type DeepReadonly, type Ref } from 'vue'
-import {
-  isSoftTransitionDuration,
-  SOFT_TRANSITION_DEFAULT_SECONDS,
-} from '@shared/audio/softTransitionSettings'
+import { reactive, readonly, ref, type DeepReadonly, type Ref } from 'vue'
 import type { PlaybackMode, PlaybackState, PlaybackTrack } from '../types'
 import {
   createPlaybackAudioRuntime,
@@ -11,10 +7,6 @@ import {
   type PlaybackAudioRuntime,
 } from '../audio/playbackAudioRuntime'
 import { EffectivePlayTracker } from '../core/effectivePlayTracker'
-import {
-  DEFAULT_EFFECTIVE_PLAY_THRESHOLD_PERCENT,
-  isEffectivePlayThresholdPercent,
-} from '../core/effectivePlayThreshold'
 import { PlaybackNavigationSession } from '../core/playbackNavigationSession'
 import type {
   PlaybackAdvanceTrigger,
@@ -25,14 +17,11 @@ import { createPlaybackRequestGate, type PlaybackRequestToken } from '../utils/p
 import { createPlaybackRequestLifecycle } from './playbackRequestLifecycle'
 import { createGaplessPlaybackSession } from './gaplessPlaybackSession'
 import { createPlaybackDataOwner } from './playbackDataOwner'
+import { createPlaybackPreferences } from './playbackPreferences'
+import { createPlaybackMetadataSync } from './playbackMetadataSync'
 import type { PlaybackDependencies } from './playbackDependencies'
 
 const VOLUME_KEY = 'auralis-volume'
-const GAPLESS_PLAYBACK_KEY = 'auralis-gapless-playback-enabled'
-const DIGITAL_SILENCE_KEY = 'auralis-skip-boundary-digital-silence'
-const SOFT_TRANSITION_KEY = 'auralis-soft-transition-enabled'
-const SOFT_TRANSITION_DURATION_KEY = 'auralis-soft-transition-duration-seconds'
-const EFFECTIVE_PLAY_THRESHOLD_KEY = 'auralis-effective-play-threshold-percent'
 
 function clampVolume(value: number): number {
   return Math.min(1, Math.max(0, value))
@@ -112,26 +101,14 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     return Number.isFinite(num) && num >= 0 && num <= 1 ? num : 0.8
   }
 
-  function readPersistedGaplessPlayback(): boolean {
-    return deps.storage.getItem(GAPLESS_PLAYBACK_KEY) !== 'false'
-  }
-
-  const gaplessPlaybackEnabled = ref(readPersistedGaplessPlayback())
-  const skipDigitalSilenceEnabled = ref(deps.storage.getItem(DIGITAL_SILENCE_KEY) === 'true')
-  const softTransitionEnabled = ref(deps.storage.getItem(SOFT_TRANSITION_KEY) === 'true')
-  const persistedTransitionDuration = Number(deps.storage.getItem(SOFT_TRANSITION_DURATION_KEY))
-  const softTransitionDurationSeconds = ref(
-    isSoftTransitionDuration(persistedTransitionDuration)
-      ? persistedTransitionDuration
-      : SOFT_TRANSITION_DEFAULT_SECONDS,
-  )
-  const readonlyGaplessPlaybackEnabled = readonly(gaplessPlaybackEnabled)
-  const persistedThreshold = Number(deps.storage.getItem(EFFECTIVE_PLAY_THRESHOLD_KEY))
-  const effectivePlayThresholdPercent = ref(
-    isEffectivePlayThresholdPercent(persistedThreshold)
-      ? persistedThreshold
-      : DEFAULT_EFFECTIVE_PLAY_THRESHOLD_PERCENT,
-  )
+  const preferences = createPlaybackPreferences(deps.storage, deps.diagnostics)
+  const {
+    gaplessPlaybackEnabled,
+    skipDigitalSilenceEnabled,
+    softTransitionEnabled,
+    softTransitionDurationSeconds,
+    effectivePlayThresholdPercent,
+  } = preferences
   const playbackRequests = createPlaybackRequestLifecycle()
   const seekRequests = createPlaybackRequestGate()
   const navigationSession = new PlaybackNavigationSession()
@@ -588,10 +565,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   }
 
   function setGaplessPlaybackEnabled(enabled: boolean): void {
-    if (gaplessPlaybackEnabled.value === enabled) return
-
-    gaplessPlaybackEnabled.value = enabled
-    deps.storage.setItem(GAPLESS_PLAYBACK_KEY, String(enabled))
+    if (!preferences.setGaplessPlaybackEnabled(enabled)) return
 
     if (!enabled) {
       gaplessSession.cancelPreload()
@@ -608,47 +582,22 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   }
 
   function setSkipDigitalSilenceEnabled(enabled: boolean): void {
-    skipDigitalSilenceEnabled.value = enabled
-    deps.storage.setItem(DIGITAL_SILENCE_KEY, String(enabled))
+    preferences.setSkipDigitalSilenceEnabled(enabled)
     gaplessSession.cancelPreload()
     if (state.currentTrackId && state.isPlaying) void gaplessSession.refresh(state.currentTrackId)
   }
 
   function setSoftTransitionEnabled(enabled: boolean): void {
-    if (softTransitionEnabled.value === enabled) return
-    softTransitionEnabled.value = enabled
-    deps.storage.setItem(SOFT_TRANSITION_KEY, String(enabled))
+    if (!preferences.setSoftTransitionEnabled(enabled)) return
     gaplessSession.cancelPreload()
     if (state.currentTrackId && state.isPlaying) void gaplessSession.refresh(state.currentTrackId)
   }
 
   function setSoftTransitionDurationSeconds(seconds: number): void {
-    if (!isSoftTransitionDuration(seconds) || softTransitionDurationSeconds.value === seconds)
-      return
-    softTransitionDurationSeconds.value = seconds
-    deps.storage.setItem(SOFT_TRANSITION_DURATION_KEY, String(seconds))
+    if (!preferences.setSoftTransitionDurationSeconds(seconds)) return
     if (softTransitionEnabled.value && state.currentTrackId && state.isPlaying) {
       gaplessSession.cancelPreload()
       void gaplessSession.refresh(state.currentTrackId)
-    }
-  }
-
-  function setEffectivePlayThresholdPercent(percent: number): void {
-    if (
-      !isEffectivePlayThresholdPercent(percent) ||
-      effectivePlayThresholdPercent.value === percent
-    )
-      return
-
-    try {
-      deps.storage.setItem(EFFECTIVE_PLAY_THRESHOLD_KEY, String(percent))
-      effectivePlayThresholdPercent.value = percent
-    } catch (cause) {
-      deps.diagnostics.warn({
-        scope: 'playback.effective-play',
-        message: 'Could not save effective play threshold',
-        cause,
-      })
     }
   }
 
@@ -1044,76 +993,24 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     }
   }
 
-  const metadataRevisions = new Map<number, number>()
-  function visitPlaybackTracks(visit: (track: PlaybackTrack) => void): void {
-    const queues = new Set<PlaybackTrack[]>()
-    const visitQueue = (queue: PlaybackTrack[]) => {
-      const key = toRaw(queue)
-      if (queues.has(key)) return
-      queues.add(key)
-      for (const track of queue) visit(track)
-    }
-    if (state.currentTrack) visit(state.currentTrack)
-    visitQueue(state.queue)
-    navigationSession.visitTracks(visit, visitQueue)
-    gaplessSession.visitPlans((plan) => {
-      visit(plan.track)
-      visitQueue(plan.queue)
-      if (plan.nextAlbumShuffleContext) visitQueue(plan.nextAlbumShuffleContext.tracks)
-    })
-  }
-
-  async function refreshPlaybackMetadata(trackIds: number[]): Promise<void> {
-    if (!deps.getPlaybackTrack) return
-    const requested = new Set(trackIds)
-    const relevant = new Set<number>()
-    visitPlaybackTracks((track) => {
-      if (requested.has(track.id)) relevant.add(track.id)
-    })
-    const results = await Promise.all(
-      [...relevant].map(async (id) => {
-        const revision = (metadataRevisions.get(id) ?? 0) + 1
-        metadataRevisions.set(id, revision)
-        try {
-          const metadata = await deps.getPlaybackTrack!(id)
-          return metadata?.id === id ? { id, revision, metadata } : undefined
-        } catch (cause) {
-          deps.diagnostics.warn({
-            scope: 'playback.metadata',
-            message: 'Unable to refresh playback metadata',
-            cause,
-          })
-          return undefined
-        }
-      }),
-    )
-    if (isDisposed) return
-    const updates = new Map(
-      results.flatMap((result) =>
-        result && metadataRevisions.get(result.id) === result.revision
-          ? [[result.id, result.metadata] as const]
-          : [],
-      ),
-    )
-    if (updates.size === 0) return
-    // Re-read current targets after IPC: navigation may have changed while it
-    // was pending. Two queue passes per batch, not two passes per changed ID.
-    visitPlaybackTracks((track) => {
-      const metadata = updates.get(track.id)
-      if (metadata)
-        Object.assign(track, {
-          title: metadata.title,
-          artist: metadata.artist,
-          album: metadata.album,
-          albumArtist: metadata.albumArtist,
-          artworkCacheKey: metadata.artworkCacheKey,
-        })
-    })
-  }
+  const metadataSync = createPlaybackMetadataSync({
+    getPlaybackTrack: deps.getPlaybackTrack && ((id) => deps.getPlaybackTrack!(id)),
+    diagnostics: deps.diagnostics,
+    visitTargets: (visit, visitQueue) => {
+      if (state.currentTrack) visit(state.currentTrack)
+      visitQueue(state.queue)
+      navigationSession.visitTracks(visit, visitQueue)
+      gaplessSession.visitPlans((plan) => {
+        visit(plan.track)
+        visitQueue(plan.queue)
+        if (plan.nextAlbumShuffleContext) visitQueue(plan.nextAlbumShuffleContext.tracks)
+      })
+    },
+  })
 
   const unsubscribeLibraryChanged = deps.onLibraryChanged((event) => {
     if (event.reason === 'metadata-refresh' || event.reason === 'file-change')
-      void refreshPlaybackMetadata(event.trackIds)
+      void metadataSync.refresh(event.trackIds)
     if (event.reason === 'play-stats-reset') {
       effectivePlayTracker.discardPendingRecords()
       listeningProgress?.discardPendingRecords()
@@ -1132,6 +1029,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   function dispose(): void {
     if (isDisposed) return
     isDisposed = true
+    metadataSync.dispose()
     seekRequests.invalidate()
     queueSession.value = null
     playbackRequests.invalidate()
@@ -1149,11 +1047,11 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     state: readonly(state),
     queueSession: readonly(queueSession),
     commandRevision: readonly(commandRevision),
-    gaplessPlaybackEnabled: readonlyGaplessPlaybackEnabled,
-    skipDigitalSilenceEnabled: readonly(skipDigitalSilenceEnabled),
-    softTransitionEnabled: readonly(softTransitionEnabled),
-    softTransitionDurationSeconds: readonly(softTransitionDurationSeconds),
-    effectivePlayThresholdPercent: readonly(effectivePlayThresholdPercent),
+    gaplessPlaybackEnabled,
+    skipDigitalSilenceEnabled,
+    softTransitionEnabled,
+    softTransitionDurationSeconds,
+    effectivePlayThresholdPercent,
     isPlaybackPending: playbackRequests.pending,
     selectTrack,
     playTrackFromQueue,
@@ -1165,7 +1063,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     setSkipDigitalSilenceEnabled,
     setSoftTransitionEnabled,
     setSoftTransitionDurationSeconds,
-    setEffectivePlayThresholdPercent,
+    setEffectivePlayThresholdPercent: preferences.setEffectivePlayThresholdPercent,
     togglePlayPause,
     play,
     pause,

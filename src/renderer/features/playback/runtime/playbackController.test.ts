@@ -987,6 +987,69 @@ describe('playbackController unit tests with injected dependencies', () => {
     restored.dispose()
   })
 
+  it('keeps preferences readonly and preserves repeated-setting audio effects', () => {
+    const controller = createPlaybackController(deps)
+    const { api } = controller
+    const runtime = vi.mocked(deps.createAudioRuntime!).mock.results[0].value
+    try {
+      for (const preference of [
+        api.gaplessPlaybackEnabled,
+        api.skipDigitalSilenceEnabled,
+        api.softTransitionEnabled,
+        api.softTransitionDurationSeconds,
+        api.effectivePlayThresholdPercent,
+      ]) {
+        expect(isReadonly(preference)).toBe(true)
+      }
+      api.setGaplessPlaybackEnabled(true)
+      api.setSoftTransitionEnabled(false)
+      api.setSoftTransitionDurationSeconds(2)
+      api.setEffectivePlayThresholdPercent(55)
+      expect(deps.storage.setItem).not.toHaveBeenCalled()
+      expect(runtime.cancelScheduledNext).not.toHaveBeenCalled()
+
+      api.setSkipDigitalSilenceEnabled(false)
+      expect(deps.storage.setItem).toHaveBeenCalledExactlyOnceWith(
+        'auralis-skip-boundary-digital-silence',
+        'false',
+      )
+      expect(runtime.cancelScheduledNext).toHaveBeenCalledOnce()
+    } finally {
+      controller.dispose()
+    }
+  })
+
+  it.each(['gapless', 'silence', 'transition', 'duration'] as const)(
+    'retains the in-memory %s preference but does not replan when persistence throws',
+    (preference) => {
+      const controller = createPlaybackController(deps)
+      const { api } = controller
+      const runtime = vi.mocked(deps.createAudioRuntime!).mock.results[0].value
+      const cause = new Error('storage full')
+      vi.mocked(deps.storage.setItem).mockImplementationOnce(() => {
+        throw cause
+      })
+      try {
+        const change = () => {
+          if (preference === 'gapless') api.setGaplessPlaybackEnabled(false)
+          if (preference === 'silence') api.setSkipDigitalSilenceEnabled(true)
+          if (preference === 'transition') api.setSoftTransitionEnabled(true)
+          if (preference === 'duration') api.setSoftTransitionDurationSeconds(3)
+        }
+        expect(change).toThrow(cause)
+        expect(api.gaplessPlaybackEnabled.value).toBe(preference !== 'gapless')
+        expect(api.skipDigitalSilenceEnabled.value).toBe(preference === 'silence')
+        expect(api.softTransitionEnabled.value).toBe(preference === 'transition')
+        expect(api.softTransitionDurationSeconds.value).toBe(preference === 'duration' ? 3 : 2)
+        expect(runtime.cancelScheduledNext).not.toHaveBeenCalled()
+        expect(runtime.scheduleNext).not.toHaveBeenCalled()
+        expect(storageMap.size).toBe(0)
+      } finally {
+        controller.dispose()
+      }
+    },
+  )
+
   it.each([null, '', 'no', 'NaN', 'Infinity', '0', '6.5', '2.1'])(
     'defaults an absent or invalid soft-transition duration %s to two seconds',
     (stored) => {

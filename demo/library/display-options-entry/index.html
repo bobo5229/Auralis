@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Auralis · 显示选项入口对比</title>
+    <link rel="stylesheet" href="../../../src/renderer/app/styles/typography.css" />
+    <link rel="stylesheet" href="../../../src/renderer/app/styles/harmony-fonts.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <!-- 沿用正式 SidebarIcon 的 parameters 路径。 -->
+        <symbol id="parameters" viewBox="0 0 24 24">
+          <path d="M4 3v6m0 4v8M12 3v10m0 4v4M20 3v2m0 4v12M1 9h6m2 8h6m2-12h6" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+        <symbol id="song" viewBox="0 0 24 24"><path d="M11 18V3.5l9 3" /><ellipse cx="7.5" cy="18" rx="3.5" ry="2.7" /></symbol>
+        <symbol id="album" viewBox="0 0 24 24"><path d="m12 3-9 5 9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" /></symbol>
+        <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></symbol>
+      </defs>
+    </svg>
+    <header class="demo-header">
+      <div>
+        <h1>显示选项入口</h1>
+        <p>左右对比；点击调节图标，体验打开和关闭。</p>
+      </div>
+      <div class="demo-controls">
+        <div class="switch" role="group" aria-label="预览页面">
+          <button data-page="albums" aria-pressed="true">专辑页</button>
+          <button data-page="songs" aria-pressed="false">歌曲页</button>
+        </div>
+        <button id="theme" aria-pressed="false">浅色预览</button>
+      </div>
+    </header>
+    <main class="comparison">
+      <section class="variant" data-variant="current" aria-labelledby="current-heading">
+        <header class="variant-heading"><h2 id="current-heading">当前</h2><p>圆形按钮 · 位置随页面变化</p></header>
+        <div class="app-preview"></div>
+        <p class="explanation">专辑页为按钮保留一整行，歌曲列表则把它放在右侧。</p>
+      </section>
+      <section class="variant" data-variant="proposed" aria-labelledby="proposed-heading">
+        <header class="variant-heading"><h2 id="proposed-heading">建议</h2><p>轻量图标 · 两页统一在右上方</p></header>
+        <div class="app-preview"></div>
+        <p class="explanation">入口位于内容右侧窄边栏，不额外占一行；Hover 和打开时才出现底色。</p>
+      </section>
+    </main>
+    <footer class="demo-footer">独立布局原型 · 使用示例音乐内容 · 面板仅演示入口、开合与局部样式预览</footer>
+  </body>
+</html>

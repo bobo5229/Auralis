@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { createWindow } from './app/createWindow'
 import { closeDatabase, initializeDatabase } from './database/connection'
 import { DatabaseWriteAdmission } from './database/databaseWriteAdmission'
-import { registerIpcHandlers } from './ipc/registerIpcHandlers'
+import { createMainRuntime } from './app/createMainRuntime'
 import { ensureArtworkCacheDir } from './features/artwork/artworkCache'
 import { registerArtworkProtocol } from './features/artwork/artworkProtocol'
 import {
@@ -109,7 +109,7 @@ initializeLogger({
   transportPath: join(__dirname, 'logging/rollingLogTransport.js'),
 })
 const mainProcessDiagnostics = installMainProcessDiagnostics({ app, process, logger })
-let runtime: ReturnType<typeof registerIpcHandlers> | undefined
+let runtime: ReturnType<typeof createMainRuntime> | undefined
 let shuttingDown = false
 let systemTray: ReturnType<typeof createSystemTray> | undefined
 const windowBehavior = createWindowBehaviorController({
@@ -155,7 +155,7 @@ void app
       quit: windowBehavior.requestQuit,
       reportError: (error) => logger.warn({ error }, 'System tray is unavailable'),
     })
-    runtime = registerIpcHandlers(db, artworkCacheDir, windowBehavior, writeAdmission)
+    runtime = createMainRuntime(db, artworkCacheDir, windowBehavior, writeAdmission)
     await runtime
     if (shuttingDown) return
     const mainWindow = createWindow()

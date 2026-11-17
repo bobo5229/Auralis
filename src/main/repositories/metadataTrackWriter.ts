@@ -6,7 +6,6 @@ import {
   joinDelimitedValues,
 } from '@shared/utils/delimitedValues'
 import type { RefreshedTrackMetadata } from './metadataRefreshRepositoryTypes'
-import { replaceMetadataTrackArtists } from './metadataTrackArtists'
 import { encodeScanFileFingerprint } from '@shared/utils/trackFileFingerprint'
 import { prepareFileMetadataProjection } from './fileMetadataProjection'
 import { captureArtworkAlbum } from './trackArtworkProjection'
@@ -84,33 +83,17 @@ export class MetadataTrackWriter {
       WHERE id = ? AND file_path = ?
     `)
 
-    const updateTrackFull = this.db.prepare(`
+    // Older payloads have only display-shaped values. Complete file tags are
+    // written by the shared projection, without first storing these fallbacks.
+    const updateLegacyDisplay = this.db.prepare(`
       UPDATE tracks
       SET title = ?,
           artist = ?,
           album = ?,
           album_artist = ?,
-          track_no = ?,
-          disc_no = ?,
-          duration_seconds = ?,
-          bitrate_bps = ?,
-          codec = ?,
           year = ?,
           release_date = ?,
-          copyright = ?,
-          composer = ?,
-          genre = ?,
-          lyrics_text = ?,
-          lyrics_format = ?,
-          isrc = ?,
-          metadata_signature = ?,
-          file_size = ?,
-          file_mtime_ms = ?,
-          lyrics_checked_mtime_ms = ?,
-          lyrics_sidecar_fingerprint = NULL,
-          metadata_checked_mtime_ms = ?,
-          metadata_parser_version = ?,
-          updated_at = CURRENT_TIMESTAMP
+          genre = ?
       WHERE id = ? AND file_path = ?
     `)
 
@@ -155,23 +138,6 @@ export class MetadataTrackWriter {
       ON CONFLICT(name) DO UPDATE SET updated_at = CURRENT_TIMESTAMP
     `)
 
-    const getArtistId = this.db.prepare<[string], { id: number } | undefined>(`
-      SELECT id
-      FROM artists
-      WHERE name = ?
-    `)
-
-    const deleteTrackArtists = this.db.prepare(`
-      DELETE FROM track_artists
-      WHERE track_id = ?
-        AND role = ?
-    `)
-
-    const insertTrackArtist = this.db.prepare(`
-      INSERT OR IGNORE INTO track_artists (track_id, artist_id, position, role)
-      VALUES (?, ?, ?, ?)
-    `)
-
     const write = this.db.transaction((metadata: RefreshedTrackMetadata) => {
       this.assertTrackIdentity(metadata)
       const previous = captureArtworkAlbum(this.db, metadata.trackId)
@@ -206,68 +172,14 @@ export class MetadataTrackWriter {
       const copyright = canonicalizeDelimitedValues(metadata.copyright)
       const composer = canonicalizeDelimitedValues(metadata.composer)
 
-      if (preserveUserEdit) {
-        // Keep user_edit display fields / source; still refresh technical + lyrics data.
-        patchUserEditSideData.run(
-          metadata.lyricsText,
-          metadata.lyricsFormat,
-          metadata.artworkCacheKey,
-          metadata.artworkCacheKey,
-          metadata.trackId,
-        )
-        updateTrackTechnical.run(
-          metadata.trackNo,
-          metadata.discNo,
-          metadata.durationSeconds,
-          metadata.bitrateBps,
-          metadata.codec ?? null,
-          copyright,
-          composer,
-          metadata.lyricsText,
-          metadata.lyricsFormat,
-          metadata.isrc,
-          metadata.metadataSignature,
-          metadata.fileSize,
-          metadata.fileMtimeMs,
-          metadata.fileMtimeMs,
-          metadata.fileMtimeMs,
-          metadata.metadataParserVersion ?? '',
-          metadata.trackId,
-          metadata.sourceFilePath,
-        )
-        project(metadata.trackId, metadata.sourceFilePath, metadata.fileTags, metadata, previous)
-        return
-      }
-
-      upsertTrackMetadata.run(
-        metadata.trackId,
-        metadata.title,
-        artistDisplay,
-        albumTitle,
-        albumArtistDisplay,
-        genreDisplay,
-        metadata.year,
-        metadata.releaseDate,
-        metadata.lyricsText,
-        metadata.lyricsFormat,
-        metadata.artworkCacheKey,
-      )
-
-      updateTrackFull.run(
-        metadata.title,
-        artistDisplay,
-        albumTitle,
-        albumArtistDisplay,
+      updateTrackTechnical.run(
         metadata.trackNo,
         metadata.discNo,
         metadata.durationSeconds,
         metadata.bitrateBps,
         metadata.codec ?? null,
-        metadata.year,
-        metadata.releaseDate,
         copyright,
         composer,
-        genreDisplay,
         metadata.lyricsText,
         metadata.lyricsFormat,
         metadata.isrc,
@@ -281,25 +193,60 @@ export class MetadataTrackWriter {
         metadata.sourceFilePath,
       )
 
+      if (preserveUserEdit) {
+        // Keep user_edit display fields / source; still refresh technical + lyrics data.
+        patchUserEditSideData.run(
+          metadata.lyricsText,
+          metadata.lyricsFormat,
+          metadata.artworkCacheKey,
+          metadata.artworkCacheKey,
+          metadata.trackId,
+        )
+        project(metadata.trackId, metadata.sourceFilePath, metadata.fileTags, metadata, previous)
+        return
+      }
+
+      const display = metadata.fileTags ?? {
+        title: metadata.title,
+        artistDisplay,
+        albumTitle,
+        albumArtistDisplay,
+        genreDisplay,
+        year: metadata.year,
+        releaseDate: metadata.releaseDate,
+      }
+      upsertTrackMetadata.run(
+        metadata.trackId,
+        display.title,
+        display.artistDisplay,
+        display.albumTitle,
+        display.albumArtistDisplay,
+        display.genreDisplay,
+        display.year,
+        display.releaseDate,
+        metadata.lyricsText,
+        metadata.lyricsFormat,
+        metadata.artworkCacheKey,
+      )
+
+      if (!metadata.fileTags)
+        updateLegacyDisplay.run(
+          display.title,
+          display.artistDisplay,
+          display.albumTitle,
+          display.albumArtistDisplay,
+          display.year,
+          display.releaseDate,
+          display.genreDisplay,
+          metadata.trackId,
+          metadata.sourceFilePath,
+        )
+
       upsertAlbum.run(albumTitle, albumArtistDisplay, metadata.artworkCacheKey)
-      replaceMetadataTrackArtists(
-        metadata.trackId,
-        artists,
-        'primary',
-        upsertArtist,
-        getArtistId,
-        deleteTrackArtists,
-        insertTrackArtist,
-      )
-      replaceMetadataTrackArtists(
-        metadata.trackId,
-        albumArtists,
-        'album_artist',
-        upsertArtist,
-        getArtistId,
-        deleteTrackArtists,
-        insertTrackArtist,
-      )
+      // Preserve existing artist IDs, insertion order and refresh timestamps.
+      // Only the projection builds track relations, from the final effective values.
+      for (const name of artists) upsertArtist.run(name)
+      for (const name of albumArtists) upsertArtist.run(name)
       project(metadata.trackId, metadata.sourceFilePath, metadata.fileTags, metadata, previous)
     })
 

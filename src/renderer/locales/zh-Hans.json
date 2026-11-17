@@ -562,6 +562,7 @@
   },
   "library": {
     "playCount": "{count} 次",
+    "playCountUnit": "次",
     "journal": {
       "all": "全部",
       "albums": "专辑",

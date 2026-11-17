@@ -388,26 +388,13 @@ function handleSubMenuKeyDown(e: KeyboardEvent): void {
     return
   }
 
-  const currentPos = enabled.indexOf(subActiveIndex.value)
-  const safePos = currentPos >= 0 ? currentPos : 0
-
-  if (e.key === 'ArrowDown') {
+  // Preserve submenu recovery: an invalid index starts at the first enabled
+  // item before stepping, so ArrowDown moves to the second item (main menus enter the first).
+  const currentIndex = enabled.includes(subActiveIndex.value) ? subActiveIndex.value : enabled[0]
+  const nextIndex = resolveMenuNavigationIndex(e.key, currentIndex, enabled)
+  if (nextIndex !== null) {
     e.preventDefault()
-    const nextPos = (safePos + 1) % enabled.length
-    subActiveIndex.value = enabled[nextPos]
-    nextTick(() => focusActiveItem())
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault()
-    const prevPos = (safePos - 1 + enabled.length) % enabled.length
-    subActiveIndex.value = enabled[prevPos]
-    nextTick(() => focusActiveItem())
-  } else if (e.key === 'Home') {
-    e.preventDefault()
-    subActiveIndex.value = enabled[0]
-    nextTick(() => focusActiveItem())
-  } else if (e.key === 'End') {
-    e.preventDefault()
-    subActiveIndex.value = enabled[enabled.length - 1]
+    subActiveIndex.value = nextIndex
     nextTick(() => focusActiveItem())
   } else if (e.key === 'ArrowLeft') {
     e.preventDefault()

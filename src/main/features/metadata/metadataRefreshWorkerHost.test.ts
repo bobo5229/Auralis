@@ -83,6 +83,109 @@ function fixture(count: number, admission?: DatabaseWriteAdmission) {
 }
 
 describe('metadata refresh progress coalescing', () => {
+  it.each(['pending', 'rejected'] as const)(
+    'retains failed finalization while termination is %s and isolates the next job',
+    async (terminationState) => {
+      const f = fixture(2)
+      f.result(1)
+      f.progress()
+      await vi.waitFor(() => expect(f.repo.updateTrackMetadata).toHaveBeenCalledOnce())
+      let resolveTermination!: (code: number) => void
+      const worker = f.worker as EventEmitter & { terminate: ReturnType<typeof vi.fn> }
+      worker.terminate.mockImplementationOnce(() =>
+        terminationState === 'rejected'
+          ? Promise.reject(new Error('termination failed'))
+          : new Promise<number>((resolve) => {
+              resolveTermination = resolve
+            }),
+      )
+      f.repo.completeJob.mockImplementation(() => {
+        throw new Error('terminal write failed')
+      })
+      worker.emit('message', { type: 'complete' })
+      await vi.waitFor(() => expect(worker.terminate).toHaveBeenCalledOnce())
+      const writes = f.repo.updateJobProgress.mock.calls.length
+      expect(() => host!.recoverPendingFinalizationAdmitted()).toThrow(
+        'termination is not confirmed',
+      )
+      f.result(2)
+      f.progress()
+      await delay(250)
+      expect(f.repo.updateJobProgress).toHaveBeenCalledTimes(writes)
+      expect(f.repo.updateTrackMetadata).toHaveBeenCalledOnce()
+      expect(f.events.libraryChanged).not.toHaveBeenCalled()
+      expect(host!.jobId).toBe(1)
+      f.repo.completeJob.mockImplementation(() => undefined)
+      if (terminationState === 'pending') {
+        worker.emit('exit', 0)
+        resolveTermination(0)
+        await delay(0)
+        host!.recoverPendingFinalizationAdmitted()
+      } else {
+        await host!.shutdown()
+      }
+      expect(host!.jobId).toBeNull()
+      expect(f.repo.completeJob).toHaveBeenLastCalledWith(1, 'terminal write failed')
+      expect(f.repo.updateJobProgress).toHaveBeenLastCalledWith(1, 1, 0)
+      expect(f.events.libraryChanged).toHaveBeenCalledExactlyOnceWith({
+        trackIds: [1],
+        filePaths: [],
+        reason: 'metadata-refresh',
+      })
+      host!.start({
+        jobId: 2,
+        tracks: [{ trackId: 2, filePath: 'isolated-2.flac' }],
+        artworkCacheDir: 'isolated',
+      })
+      worker.emit('message', {
+        type: 'result',
+        payload: { jobId: 1, trackId: 2, sourceFilePath: 'isolated-2.flac' },
+      })
+      worker.emit('message', { type: 'complete' })
+      worker.emit('error', new Error('late error'))
+      workers[1].emit('message', {
+        type: 'result',
+        payload: { jobId: 2, trackId: 2, sourceFilePath: 'isolated-2.flac' },
+      })
+      workers[1].emit('message', { type: 'complete' })
+      await vi.waitFor(() => expect(host!.jobId).toBeNull())
+      expect(f.repo.updateTrackMetadata).toHaveBeenCalledTimes(2)
+      expect(f.repo.updateJobProgress).toHaveBeenLastCalledWith(2, 1, 0)
+      expect(f.repo.completeJob).toHaveBeenLastCalledWith(2)
+      expect(f.events.libraryChanged).toHaveBeenLastCalledWith({
+        trackIds: [2],
+        filePaths: [],
+        reason: 'metadata-refresh',
+      })
+    },
+  )
+
+  it('finishes and closes producer credits even when the committed-change notification throws', async () => {
+    const f = fixture(1)
+    f.events.libraryChanged.mockImplementation(() => {
+      throw new Error('notification failed')
+    })
+    f.result(1)
+    f.progress()
+    f.worker.emit('message', { type: 'complete' })
+    await vi.waitFor(() => expect(host!.jobId).toBeNull())
+    expect(f.repo.completeJob).toHaveBeenCalledExactlyOnceWith(1)
+    expect(f.events.refreshProgress).toHaveBeenLastCalledWith({
+      jobId: 1,
+      status: 'completed',
+      totalTracks: 1,
+      processedTracks: 1,
+      failedTracks: 0,
+    })
+    expect(Atomics.load(new Int32Array(credits[0]), 1)).toBe(1)
+    f.worker.emit('error', new Error('late worker error'))
+    f.worker.emit('exit', 0)
+    await delay(250)
+    expect(f.repo.completeJob).toHaveBeenCalledOnce()
+    expect(f.events.libraryChanged).toHaveBeenCalledOnce()
+    expect(f.events.refreshProgress).toHaveBeenCalledOnce()
+  })
+
   it('persists interruption if the worker exits during a terminate call that later rejects', async () => {
     const f = fixture(2)
     f.result(1)

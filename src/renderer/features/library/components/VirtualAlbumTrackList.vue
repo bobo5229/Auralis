@@ -123,7 +123,7 @@ const totalSize = computed(() => trackVirtualizer.value.getTotalSize())
 
 /* 虚拟行有独立定位容器，仍隐藏高亮行与下一条曲目之间的分割线。 */
 .virtual-album-track-item:has(
-    > .cover-track-row:is(:hover, [aria-pressed='true'], .cover-track-row--playing)
+    > .cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)
   )
   + .virtual-album-track-item--adjacent
   > :deep(.cover-track-row:first-child)::before {

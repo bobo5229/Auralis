@@ -90,6 +90,7 @@ const scene = useCdRoomScene({
 const {
   pageRef,
   stageRef,
+  discProjection,
   trackPanelRef,
   controlsRef,
   surfaceSwitchRef,
@@ -408,6 +409,7 @@ onBeforeUnmount(() => {
         :active="focusSettled && ringTrackMatches && !loading && !failed"
         accent="var(--cd-lyrics-color)"
         :stage="stageRef"
+        :projection="discProjection"
         :information="infoRef"
         :tracks="trackPanelRef"
         :playback-information="playbackInfoRef"

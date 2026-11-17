@@ -104,7 +104,6 @@
   bottom: 0;
 }
 
-.album-detail-track--current,
 .album-detail-track--search-highlight {
   background-color: var(--auralis-control-hover-bg);
   transform: none;
@@ -131,14 +130,8 @@
   }
 }
 
-.album-detail-track.album-detail-track--current {
-  background: var(--auralis-track-selected-bg);
-  box-shadow: none;
-  transform: none;
-}
-
-.album-detail-track--current:hover {
-  background: var(--auralis-track-hover-bg);
+.album-detail-track--current :is(.album-detail-track-title, .album-detail-track-eq) {
+  color: var(--auralis-selection-indicator);
 }
 
 .album-detail-track:focus-visible {

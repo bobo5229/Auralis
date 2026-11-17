@@ -624,8 +624,9 @@ onBeforeUnmount(() => {
 }
 
 .switch button[aria-pressed='true'] {
-  background: var(--auralis-theme-accent);
-  color: var(--auralis-control-primary-text);
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-text);
+  box-shadow: inset 0 -2px var(--auralis-selection-indicator);
   font-weight: 600;
 }
 
@@ -691,7 +692,7 @@ onBeforeUnmount(() => {
 .badge-selected {
   padding: 1px 6px;
   border-radius: 5px;
-  background: var(--auralis-control-active-bg);
+  background: var(--auralis-selection-bg);
   color: var(--auralis-text);
 }
 
@@ -730,7 +731,7 @@ onBeforeUnmount(() => {
   min-height: 24px;
   padding: 3px 6px;
   border-radius: 6px;
-  background: var(--auralis-control-active-bg);
+  background: var(--auralis-selection-bg);
   color: var(--auralis-text);
   font-size: var(--auralis-type-caption-size);
   line-height: var(--auralis-type-caption-line-height);
@@ -877,7 +878,7 @@ onBeforeUnmount(() => {
 }
 
 .choice:has(:checked) {
-  background: var(--auralis-control-active-bg);
+  background: var(--auralis-selection-bg);
   color: var(--auralis-text);
 }
 

@@ -356,17 +356,22 @@ watch(
   overflow-wrap: anywhere;
 }
 .settings-select-option[aria-selected='true'] {
-  color: var(--auralis-sidebar-active-indicator);
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-text);
   font-weight: 600;
 }
 .settings-select-check {
+  color: var(--auralis-selection-indicator);
   flex-shrink: 0;
 }
 .settings-select-check.is-hidden {
   visibility: hidden;
 }
 .settings-select-option.is-active {
-  background: color-mix(in srgb, var(--auralis-sidebar-active-indicator) 14%, transparent);
+  background: var(--auralis-control-hover-bg);
+}
+.settings-select-option.is-active[aria-selected='true'] {
+  background: var(--auralis-selection-hover-bg);
 }
 .settings-select-option[aria-disabled='true'] {
   opacity: 0.45;

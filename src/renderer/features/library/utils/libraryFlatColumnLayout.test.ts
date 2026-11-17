@@ -41,6 +41,9 @@ describe('library flat column layout', () => {
     expect(normal.rowHeight).toBe(124)
     expect(counted.rowHeight).toBe(124)
     expect(counted.visibleColumnIds).toContain('play-count')
+    expect(counted.visibleColumnIds.at(-1)).toBe('play-count')
+    expect(counted.visibleColumnIds).not.toContain('duration')
+    expect(normal.visibleColumnIds.at(-1)).toBe('duration')
   })
 
   it('fits narrow layouts without negative widths or horizontal overflow', () => {
@@ -219,13 +222,13 @@ describe('library flat column layout', () => {
 
     expect(controller.layout.value.widths).toMatchObject({
       artwork: 120,
-      title: 120,
-      'play-count': 64,
+      title: 160,
+      'play-count': 80,
     })
     expect(preferenceStore.widths.value).toMatchObject({
       artwork: 120,
-      title: 120,
-      'play-count': 64,
+      title: 160,
+      'play-count': 80,
     })
     expect(preferenceStore.widths.value.artist).toBe(300)
     expect(preferenceStore.widths.value.album).toBe(240)
@@ -240,8 +243,8 @@ describe('library flat column layout', () => {
     await nextTick()
     expect(controller.layout.value.widths).toMatchObject({
       artwork: 120,
-      title: 120,
-      'play-count': 64,
+      title: 160,
+      'play-count': 80,
     })
     scope.stop()
   })

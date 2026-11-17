@@ -191,7 +191,7 @@ onBeforeUnmount(() => {
 }
 
 .is-active > .sidebar-cd-shortcut {
-  color: var(--auralis-control-primary-text);
+  color: var(--auralis-text);
 }
 
 .sidebar-cd-shortcut:hover {
@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
 }
 
 .is-active > .sidebar-cd-shortcut:hover {
-  color: var(--auralis-control-primary-text);
+  color: var(--auralis-text);
 }
 
 .sidebar-cd-shortcut:focus-visible {

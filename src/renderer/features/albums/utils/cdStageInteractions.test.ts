@@ -38,6 +38,7 @@ function setup() {
     setFocused: vi.fn(),
     togglePlayback: vi.fn(() => true),
     render: vi.fn(),
+    poseChanged: vi.fn(),
   }
   const resources = createCdStageResources(
     dom.stage,
@@ -75,6 +76,25 @@ function setup() {
 }
 
 describe('CD stage interactions', () => {
+  it('publishes hover pose changes as value snapshots and reports the reset', () => {
+    const f = setup()
+    f.send('pointermove', { pointerType: 'mouse', buttons: 0, clientX: 350, clientY: 50 })
+    stageClock.advance(4)
+    const tilt = f.interactions.getHoverTilt(f.node)
+    expect(tilt.x).toBeGreaterThan(0)
+    expect(tilt.y).toBeGreaterThan(0)
+    expect(f.commands.poseChanged).toHaveBeenLastCalledWith(f.node)
+    const before = { ...tilt }
+    f.interactions.cancelPressAndTilt()
+    expect(f.interactions.getHoverTilt(f.node)).toEqual({ x: 0, y: 0 })
+    expect(tilt).toEqual(before)
+    expect(f.commands.poseChanged).toHaveBeenLastCalledWith(f.node)
+    f.dispose()
+    const calls = f.commands.poseChanged.mock.calls.length
+    stageClock.advance(10)
+    expect(f.commands.poseChanged).toHaveBeenCalledTimes(calls)
+  })
+
   it('keeps click and swipe exclusive, and drops gestures on capture loss or node recycling', () => {
     const { send, commands, resources, dispose } = setup()
     send('pointerdown')

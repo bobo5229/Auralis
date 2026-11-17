@@ -600,6 +600,28 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
         if (!page || !trigger || !panel || trigger.disabled) {
           throw new Error('Song page parameters entry is unavailable')
         }
+        const assertIndexEntry = (surface) => {
+          const entry = surface.querySelector('[data-page-parameters-trigger]')
+          const index = surface.querySelector('.main-artist-index')
+          if (!index || index.lastElementChild !== entry ||
+              entry.previousElementSibling?.textContent.trim() !== '#') {
+            throw new Error('Page parameters must follow the last artist letter')
+          }
+          const bounds = entry.getBoundingClientRect()
+          const rail = index.getBoundingClientRect()
+          const letterBounds = entry.previousElementSibling.getBoundingClientRect()
+          if (Math.abs(bounds.width - letterBounds.width) > 1 ||
+              Math.abs(bounds.height - letterBounds.height) > 1 ||
+              getComputedStyle(entry).fontSize !== getComputedStyle(entry.previousElementSibling).fontSize ||
+              Math.abs((bounds.left + bounds.right) - (rail.left + rail.right)) > 1) {
+            throw new Error('Page parameter entry is not aligned with the artist index')
+          }
+          if (surface.querySelector('.albums-toolbar, .page-parameter-tools')) {
+            throw new Error('Standalone parameter toolbar remains mounted')
+          }
+          return entry
+        }
+        assertIndexEntry(page)
         const beforeHash = window.location.hash
         const panelIsOpen = () => trigger.getAttribute('aria-expanded') === 'true' &&
           getComputedStyle(panel).display !== 'none' && !panel.inert
@@ -663,6 +685,26 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
         await assertClosed()
         if (window.location.hash !== beforeHash || document.querySelector('.library-page') !== page) {
           throw new Error('Page parameters changed the current library page')
+        }
+        try {
+          window.location.hash = '#/albums'
+          await waitFor('album index parameter entry', () =>
+            Boolean(document.querySelector('.albums-page [data-page-parameters-trigger]')))
+          const albumTrigger = assertIndexEntry(document.querySelector('.albums-page'))
+          albumTrigger.click()
+          await waitFor('album parameters open', () =>
+            albumTrigger.getAttribute('aria-expanded') === 'true' && !panel.inert &&
+            getComputedStyle(panel).display !== 'none' &&
+            document.activeElement === panel.querySelector('.parameter-panel-close'))
+          keydown(document.activeElement, 'Escape')
+          await waitFor('album parameters close and return focus', () =>
+            albumTrigger.getAttribute('aria-expanded') === 'false' &&
+            getComputedStyle(panel).display === 'none' && document.activeElement === albumTrigger)
+        } finally {
+          window.location.hash = beforeHash
+          await waitFor('song route returns', () =>
+            window.location.hash === beforeHash &&
+            Boolean(document.querySelector('.library-page [data-page-parameters-trigger]')))
         }
       })()`,
           true,

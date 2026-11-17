@@ -278,7 +278,7 @@ html[data-theme-transition] .library-flat-track-header {
   --auralis-playbar-reduced-transparency-bg: #1a1a1a;
 
   /* Song list tokens */
-  --auralis-track-selected-bg: color-mix(in srgb, var(--auralis-text) 5%, transparent);
+  --auralis-track-selected-bg: var(--auralis-selection-bg);
   --auralis-track-hover-bg: color-mix(in srgb, var(--auralis-text) 8%, transparent);
   --auralis-track-context-bg: color-mix(in srgb, var(--auralis-text) 10%, transparent);
   --auralis-song-row-bg: transparent;
@@ -390,7 +390,7 @@ html[data-theme-transition] .library-flat-track-header {
   --auralis-playbar-reduced-transparency-bg: var(--auralis-playbar-bg);
 
   /* Song list tokens */
-  --auralis-track-selected-bg: color-mix(in srgb, var(--auralis-text) 5%, transparent);
+  --auralis-track-selected-bg: var(--auralis-selection-bg);
   --auralis-track-hover-bg: color-mix(in srgb, var(--auralis-text) 8%, transparent);
   --auralis-track-context-bg: color-mix(in srgb, var(--auralis-text) 10%, transparent);
   --auralis-song-row-bg: transparent;
@@ -462,7 +462,7 @@ html[data-theme-transition] .library-flat-track-header {
   --auralis-progress-fill: var(--auralis-theme-accent);
   --auralis-volume-fill: var(--auralis-theme-accent);
   --auralis-artwork-placeholder-bg: rgba(225, 221, 214, 0.12);
-  --auralis-track-selected-bg: color-mix(in srgb, var(--auralis-text) 5%, transparent);
+  --auralis-track-selected-bg: var(--auralis-selection-bg);
   --auralis-track-hover-bg: color-mix(in srgb, var(--auralis-text) 8%, transparent);
   --auralis-track-context-bg: color-mix(in srgb, var(--auralis-text) 10%, transparent);
   --auralis-song-row-bg: transparent;
@@ -527,6 +527,42 @@ html[data-theme-transition] .library-flat-track-header {
   left: 0;
   width: var(--auralis-sidebar-rail-width, 60px);
   height: 54px;
+}
+
+/* Recompute at palette boundaries so album colours and nested themes stay local. */
+:root,
+[data-theme],
+:where(.app-shell.has-album-detail-color > :is(.app-sidebar, .app-main)) {
+  --auralis-selection-indicator: var(--auralis-theme-accent);
+  --auralis-selection-bg: color-mix(in srgb, var(--auralis-selection-indicator) 12%, transparent);
+  --auralis-selection-hover-bg: color-mix(
+    in srgb,
+    var(--auralis-selection-indicator) 17%,
+    transparent
+  );
+}
+
+.auralis-selection-marker {
+  position: absolute;
+  inset-inline-start: 3px;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--auralis-selection-indicator);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+[aria-pressed='true'] > .auralis-selection-marker,
+:focus-visible > .auralis-selection-marker {
+  visibility: visible;
+}
+
+:focus-visible:not([aria-pressed='true']) > .auralis-selection-marker {
+  background: transparent;
+  border: 1px solid var(--auralis-selection-indicator);
 }
 
 body {
@@ -1324,8 +1360,8 @@ body.is-column-resizing * {
   background: var(--auralis-track-hover-bg);
 }
 
-.player-bar .queue-item-active {
-  background: var(--auralis-track-selected-bg);
+.player-bar .queue-item-active .queue-item-title {
+  color: var(--auralis-playbar-control-selected-fg);
 }
 
 .player-bar .queue-item-active:hover {
@@ -1928,7 +1964,8 @@ input[type='range'].volume-overlay-slider {
 }
 
 :where([data-reduced-motion='true'])
-  .app-window.is-sidebar-floating:not(.is-cd-albums) > .app-shell {
+  .app-window.is-sidebar-floating:not(.is-cd-albums)
+  > .app-shell {
   transition: none;
 }
 
@@ -2036,12 +2073,9 @@ input[type='range'].volume-overlay-slider {
   --auralis-text-subtle: var(--album-detail-side-faint);
 }
 
-.app-shell.has-album-detail-color > .app-sidebar .sidebar-link-active {
-  border-color: var(--album-detail-accent-side-border) !important;
-}
-
 .app-shell.has-album-detail-color > .app-main {
-  --auralis-track-selected-bg: color-mix(in srgb, var(--album-detail-main-text) 10%, transparent);
+  --auralis-selection-indicator: var(--album-detail-main-text);
+  --auralis-track-selected-bg: var(--auralis-selection-bg);
   --auralis-track-hover-bg: color-mix(in srgb, var(--album-detail-main-text) 8%, transparent);
   --auralis-control-hover-bg: color-mix(in srgb, var(--album-detail-main-text) 8%, transparent);
   --auralis-sidebar-active-indicator: var(--album-detail-main-text);
@@ -2049,6 +2083,7 @@ input[type='range'].volume-overlay-slider {
 }
 
 .app-shell.has-album-detail-color > .app-sidebar {
+  --auralis-selection-indicator: var(--album-detail-side-text);
   --auralis-sidebar-active-text: var(--album-detail-side-text);
   --auralis-sidebar-active-indicator: var(--album-detail-side-text);
   --auralis-sidebar-active-bg: color-mix(in srgb, var(--album-detail-side-text) 12%, transparent);
@@ -2558,8 +2593,8 @@ input[type='range'].volume-overlay-slider {
 }
 
 .sidebar-link:hover {
-  background: color-mix(in srgb, var(--auralis-sidebar-active-indicator) 8%, transparent);
-  border-color: color-mix(in srgb, var(--auralis-sidebar-active-indicator) 12%, transparent);
+  background: var(--auralis-control-hover-bg);
+  border-color: transparent;
   color: var(--auralis-text);
 }
 
@@ -2570,10 +2605,6 @@ input[type='range'].volume-overlay-slider {
 .sidebar-link:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: -2px;
-}
-
-.sidebar-link-active:focus-visible {
-  outline-color: var(--auralis-control-primary-text);
 }
 
 .sidebar-link-icon {
@@ -2637,22 +2668,35 @@ input[type='range'].volume-overlay-slider {
 }
 
 .sidebar-link-active:hover .sidebar-link-count {
-  color: var(--auralis-control-primary-text) !important;
+  color: var(--auralis-text-muted) !important;
 }
 
-/* 与播放器曲目选中态共享实色强调背景及其前景色。 */
+/* 持久选择使用柔和底色和短标记；焦点描边独立保留。 */
 .sidebar-link-active {
-  background: var(--auralis-theme-accent) !important;
+  background: var(--auralis-selection-bg) !important;
   border: 1px solid transparent !important;
-  color: var(--auralis-control-primary-text) !important;
+  color: var(--auralis-text) !important;
   box-shadow: none;
   font-weight: 700;
   position: relative;
   overflow: hidden;
 }
 
+.sidebar-link-active::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 3px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--auralis-selection-indicator);
+  pointer-events: none;
+}
+
 .sidebar-link-active .sidebar-link-icon {
-  color: var(--auralis-control-primary-text) !important;
+  color: var(--auralis-selection-indicator) !important;
 }
 
 .sidebar-link-active .sidebar-link-label {
@@ -2660,7 +2704,7 @@ input[type='range'].volume-overlay-slider {
 }
 
 .sidebar-link-active:hover {
-  background: var(--auralis-theme-accent) !important;
+  background: var(--auralis-selection-hover-bg) !important;
   border-color: transparent !important;
 }
 
@@ -2832,6 +2876,11 @@ input[type='range'].volume-overlay-slider {
   transition: none;
 }
 
+/* 为选中标记提供默认定位容器，但不能覆盖虚拟列表的 absolute 定位。 */
+:where(.song-row) {
+  position: relative;
+}
+
 .song-row {
   box-sizing: border-box;
   background-color: var(--auralis-song-row-bg, transparent);
@@ -2852,24 +2901,43 @@ input[type='range'].volume-overlay-slider {
   background-color: var(--auralis-control-hover-bg);
 }
 
-/* 播放和持久选择使用轻量背景，保留各列原有文字颜色。 */
-.song-row:is(.song-row--selected, .song-row--playing),
-.song-row:is(.song-row--selected, .song-row--playing):hover,
-.cover-track-row:is([aria-pressed='true'], .cover-track-row--playing),
-.cover-track-row:is([aria-pressed='true'], .cover-track-row--playing):hover {
+/* 选中背景与播放标识独立，允许两种状态同时出现。 */
+.song-row--selected,
+.cover-track-row[aria-pressed='true'] {
   background-color: var(--auralis-track-selected-bg);
   border-radius: 12px;
   border-color: transparent;
+}
+
+.song-row--selected:hover,
+.cover-track-row[aria-pressed='true']:hover {
+  background-color: var(--auralis-selection-hover-bg);
+}
+
+.song-row--playing .song-title,
+.cover-track-row--playing :is(.cover-track-title, .cover-track-bars) {
+  color: var(--auralis-selection-indicator);
 }
 
 .library-list-shell--play-count {
   container-type: inline-size;
 }
 
-.song-row:focus-visible,
-.cover-track-row:focus-visible {
-  outline: 2px solid var(--auralis-focus-ring);
-  outline-offset: -2px;
+/* 曲目焦点沿用柔和底色和左侧标记，不叠加整行外框。 */
+:is(.song-row, .cover-track-row, .most-played-track):focus-visible {
+  outline: none;
+}
+
+:is(.song-row, .cover-track-row, .most-played-track):where(
+    :not(.library-track-context-selected, .most-played-track--context)
+  ):focus-visible {
+  background-color: var(--auralis-selection-bg);
+}
+
+:is(.song-row, .cover-track-row, .most-played-track)[aria-pressed='true']:where(
+    :not(.library-track-context-selected, .most-played-track--context)
+  ):focus-visible {
+  background-color: var(--auralis-selection-hover-bg);
 }
 
 /* 菜单目标优先于播放和悬停背景，内描边不改变行尺寸。 */
@@ -2878,11 +2946,6 @@ input[type='range'].volume-overlay-slider {
   background-color: var(--auralis-track-context-bg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--auralis-text) 25%, transparent);
   border-radius: 12px;
-}
-
-/* Standalone page parameter controls. */
-.page-parameter-trigger {
-  font-size: 14px;
 }
 
 .library-search-bar {
@@ -2897,38 +2960,6 @@ input[type='range'].volume-overlay-slider {
   border: 1px solid var(--auralis-search-border);
   background: var(--auralis-search-bg);
   box-shadow: var(--auralis-search-shadow);
-}
-
-.page-parameter-trigger {
-  display: inline-flex;
-  flex: 0 0 38px;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--auralis-search-border);
-  background: var(--auralis-search-bg);
-  box-shadow: var(--auralis-search-shadow);
-  color: var(--auralis-text-muted);
-  font-size: 18px;
-  cursor: pointer;
-}
-
-.page-parameter-trigger:hover,
-.page-parameter-trigger--active {
-  color: var(--auralis-theme-accent);
-}
-
-.page-parameter-trigger:focus-visible {
-  outline: 2px solid var(--auralis-theme-accent);
-  outline-offset: 2px;
-}
-
-.page-parameter-trigger:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .library-context-menu {
@@ -3387,8 +3418,16 @@ input[type='range'].volume-overlay-slider {
   }
 
   /* Keep these tokens on content and controls, outside the popover surfaces. */
-  & :is(.track-info-card, .player-bar-control, .transport-control, .transport-control-primary,
-    .player-bar-full-time, .player-bar-full-progress, .volume-slider) {
+  &
+    :is(
+      .track-info-card,
+      .player-bar-control,
+      .transport-control,
+      .transport-control-primary,
+      .player-bar-full-time,
+      .player-bar-full-progress,
+      .volume-slider
+    ) {
     --auralis-text: var(--album-detail-main-text);
     --auralis-text-muted: var(--album-detail-main-muted);
     --auralis-text-faint: var(--album-detail-main-faint);
@@ -3409,23 +3448,29 @@ input[type='range'].volume-overlay-slider {
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .app-shell.is-album-detail.has-album-detail-color > .player-bar[data-playbar-layout='full']
-    > .player-bar-island--full > .player-bar-surface {
+  .app-shell.is-album-detail.has-album-detail-color
+    > .player-bar[data-playbar-layout='full']
+    > .player-bar-island--full
+    > .player-bar-surface {
     --auralis-parameter-surface-bg: var(--album-surface-color);
     --auralis-parameter-surface-filter: none;
   }
 }
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  .app-shell.is-album-detail.has-album-detail-color > .player-bar[data-playbar-layout='full']
-    > .player-bar-island--full > .player-bar-surface {
+  .app-shell.is-album-detail.has-album-detail-color
+    > .player-bar[data-playbar-layout='full']
+    > .player-bar-island--full
+    > .player-bar-surface {
     --auralis-parameter-surface-bg: var(--album-surface-color);
     --auralis-parameter-surface-filter: none;
   }
 }
 
 :is(.app-shell.album-navigation-instant, [data-reduced-motion='true'] .app-shell)
-  > .player-bar[data-playbar-layout='full'] > .player-bar-island--full > .player-bar-surface {
+  > .player-bar[data-playbar-layout='full']
+  > .player-bar-island--full
+  > .player-bar-surface {
   transition: none;
 }
 
@@ -3480,4 +3525,3 @@ input[type='range'].volume-overlay-slider {
   text-transform: none;
   letter-spacing: normal;
 }
-

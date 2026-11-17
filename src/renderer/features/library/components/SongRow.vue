@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import PlayingIndicator from '@renderer/features/appearance/components/PlayingIndicator.vue'
 import { useI18n } from 'vue-i18n'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { useChineseTextDisplay } from '@renderer/shared/preferences/useChineseTextDisplay'
@@ -46,9 +47,10 @@ const playCountDisplay = computed(() =>
     { plural: props.track.playCount },
   ),
 )
+const playCountUnit = computed(() => t('library.playCountUnit', props.track.playCount))
 const defaultVisibleColumns = computed<readonly LibraryFlatColumnId[]>(() =>
   props.showPlayCount
-    ? ['artwork', 'title', 'artist', 'album', 'play-count', 'duration']
+    ? ['artwork', 'title', 'artist', 'album', 'play-count']
     : ['artwork', 'title', 'artist', 'album', 'duration'],
 )
 const visibleColumns = computed(() => props.visibleColumns ?? defaultVisibleColumns.value)
@@ -111,6 +113,7 @@ function onKeyDown(event: KeyboardEvent): void {
     @keydown="onKeyDown"
     @focus="emit('focus', track.id)"
   >
+    <span class="auralis-selection-marker" aria-hidden="true"></span>
     <div v-if="visibleColumns.includes('artwork')" class="song-cover overflow-hidden">
       <img
         v-if="artworkUrl && !imgError"
@@ -127,6 +130,7 @@ function onKeyDown(event: KeyboardEvent): void {
       v-if="visibleColumns.includes('title')"
       class="song-title min-w-0 library-flat-column--title"
     >
+      <PlayingIndicator v-if="nowPlaying" :playing="isPlaying" />
       <span v-tooltip.overflow="titleDisplay.text" class="song-title-main block truncate">{{
         titleDisplay.text
       }}</span>
@@ -152,7 +156,8 @@ function onKeyDown(event: KeyboardEvent): void {
       class="song-play-count library-flat-column--play-count text-right tabular-nums"
       :title="playCountDisplay"
     >
-      {{ playCountDisplay }}
+      <span class="song-play-count-number">{{ track.playCount.toLocaleString(locale) }}</span>
+      <span class="song-play-count-unit">{{ playCountUnit }}</span>
     </div>
     <div
       v-if="visibleColumns.includes('duration')"
@@ -166,6 +171,9 @@ function onKeyDown(event: KeyboardEvent): void {
 
 <style scoped>
 .song-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-weight: var(--auralis-song-list-title-weight, 700);
   font-size: var(--auralis-song-list-title-size, 14px);
   line-height: max(20px, 1.2em);
@@ -190,11 +198,26 @@ function onKeyDown(event: KeyboardEvent): void {
 }
 
 .song-play-count {
+  display: flex;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 5px;
   overflow: hidden;
-  color: var(--auralis-text-faint);
-  font-size: var(--auralis-song-list-duration-size, 12px);
-  font-weight: var(--auralis-song-list-duration-weight, 400);
   white-space: nowrap;
+}
+.song-play-count-number {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--auralis-text);
+  font-size: var(--auralis-type-section-size);
+  line-height: var(--auralis-type-section-line-height);
+  font-weight: 600;
+}
+.song-play-count-unit {
+  flex: none;
+  color: var(--auralis-text-faint);
+  font-size: var(--auralis-type-caption-size);
+  line-height: var(--auralis-type-caption-line-height);
 }
 </style>

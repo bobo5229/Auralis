@@ -34,6 +34,7 @@ export default defineConfig({
         '**/CdPlaybackInfo.test.ts',
         '**/CdAlbumsPage.test.ts',
         '**/CdTrackList.test.ts',
+        '**/CdFocusLyrics.test.ts',
         '**/AlbumsPage.test.ts',
         '**/LibraryPage.test.ts',
         '**/ThemeAccentSettings.test.ts',

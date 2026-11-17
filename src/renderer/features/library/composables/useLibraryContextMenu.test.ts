@@ -105,7 +105,6 @@ function createMenu(splitAlbum = false) {
     getAlbumGroupByTrackId: (id) => (id === 1 || id === 2 ? group : null),
     getAlbumTracksByTrackId: splitAlbum ? (id) => (id === 1 ? tracks.slice(0, 2) : []) : undefined,
     currentTrackId: () => 2,
-    selectedTrackId: () => selectedTrackId.value,
     onTrackActivated,
     playTrackFromQueue,
     insertTrackAfterCurrent,
@@ -225,6 +224,106 @@ describe('useLibraryContextMenu', () => {
     menu.dispose()
   })
 
+  it.each(['close', 'dispose'] as const)(
+    'discards pending playlist load failures and cancels feedback on %s',
+    async (action) => {
+      const { menu, listSidebarItems, restoreFocus } = createMenu()
+      menu.onOpenContextMenu(1, createMouseEvent())
+      await menu.onAddContextTracksToPlaylist(createPlaylist(9))
+      expect(vi.getTimerCount()).toBe(1)
+      let reject!: (error: Error) => void
+      listSidebarItems.mockReturnValueOnce(
+        new Promise((_resolve, fail) => {
+          reject = fail
+        }),
+      )
+      const pending = menu.loadRegularPlaylistItems()
+      expect(menu.playlistLoading.value).toBe(true)
+      if (action === 'close') menu.closeContextMenu()
+      else menu.dispose()
+      restoreFocus.mockClear()
+      expect(menu.playlistLoading.value).toBe(false)
+      expect(menu.addToPlaylistFeedback.value).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+      reject(new Error('late load failure'))
+      await pending
+      expect(menu.playlistLoadError.value).toBeNull()
+      vi.advanceTimersByTime(1200)
+      expect(restoreFocus).not.toHaveBeenCalled()
+      menu.dispose()
+    },
+  )
+
+  it('does not let an old creation clear the newer menu creation state', async () => {
+    const { menu, createPlaylistApi, addTracksToPlaylist } = createMenu()
+    let finishOld!: (playlist: { id: number; name: string }) => void
+    let finishNew!: (playlist: { id: number; name: string }) => void
+    createPlaylistApi
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishOld = resolve
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishNew = resolve
+        }),
+      )
+    menu.onOpenContextMenu(1, createMouseEvent())
+    const old = menu.onCreatePlaylistAndAddContextTracks()
+    menu.closeContextMenu()
+    menu.onOpenContextMenu(2, createMouseEvent())
+    const current = menu.onCreatePlaylistAndAddContextTracks()
+    finishOld({ id: 20, name: 'Old' })
+    await old
+    expect(addTracksToPlaylist).toHaveBeenCalledWith(20, [1])
+    expect(menu.isCreatingPlaylistFromMenu.value).toBe(true)
+    expect(menu.addToPlaylistFeedback.value).toBeNull()
+    finishNew({ id: 21, name: 'New' })
+    await current
+    expect(addTracksToPlaylist).toHaveBeenCalledWith(21, [2])
+    expect(menu.isCreatingPlaylistFromMenu.value).toBe(false)
+    expect(menu.addToPlaylistFeedback.value).toMatchObject({ playlistId: 21, kind: 'success' })
+    menu.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('clears playlist feedback and its close timer when file reveal starts', async () => {
+    const { menu, revealInExplorer, restoreFocus } = createMenu()
+    menu.onOpenContextMenu(1, createMouseEvent())
+    await menu.onAddContextTracksToPlaylist(createPlaylist(9))
+    expect(vi.getTimerCount()).toBe(1)
+    revealInExplorer.mockResolvedValueOnce({ ok: false, reason: 'not-found' })
+    await menu.onRevealInExplorer()
+    expect(menu.addToPlaylistFeedback.value).toBeNull()
+    expect(menu.revealFeedback.value?.kind).toBe('error')
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(1200)
+    expect(menu.contextMenu.value?.trackId).toBe(1)
+    expect(restoreFocus).not.toHaveBeenCalled()
+    menu.dispose()
+  })
+
+  it('invalidates a pending file reveal when a playlist operation starts', async () => {
+    const { menu, revealInExplorer } = createMenu()
+    let finish!: (result: { ok: true }) => void
+    revealInExplorer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    menu.onOpenContextMenu(1, createMouseEvent())
+    const pending = menu.onRevealInExplorer()
+    await menu.onAddContextTracksToPlaylist(createPlaylist(9))
+    finish({ ok: true })
+    await pending
+    expect(menu.contextMenu.value?.trackId).toBe(1)
+    expect(menu.addToPlaylistFeedback.value?.kind).toBe('success')
+    vi.advanceTimersByTime(1200)
+    expect(menu.contextMenu.value).toBeNull()
+    menu.dispose()
+  })
+
   it.each(['replace', 'close-reopen', 'dispose'] as const)(
     'handles a delayed add rejection without changing feedback after %s',
     async (action) => {
@@ -330,16 +429,16 @@ describe('useLibraryContextMenu', () => {
   it('clears the temporary right-click highlight when the menu closes', () => {
     const { menu, selectedTrackId } = createMenu()
     menu.onOpenContextMenu(1, createMouseEvent())
-    expect(menu.highlightedTrackId.value).toBe(1)
+    expect(menu.contextSelectedTrackId.value).toBe(1)
     expect(selectedTrackId.value).toBeNull()
 
     menu.closeContextMenu()
-    expect(menu.highlightedTrackId.value).toBeNull()
+    expect(menu.contextSelectedTrackId.value).toBeNull()
 
     menu.onOpenContextMenu(3, createMouseEvent())
-    expect(menu.highlightedTrackId.value).toBe(3)
+    expect(menu.contextSelectedTrackId.value).toBe(3)
     menu.closeContextMenu()
-    expect(menu.highlightedTrackId.value).toBeNull()
+    expect(menu.contextSelectedTrackId.value).toBeNull()
   })
 
   it.each(['pointer', 'keyboard'] as const)(
@@ -350,12 +449,11 @@ describe('useLibraryContextMenu', () => {
       menu.onOpenAlbumArtworkContextMenu(1, createMouseEvent(), openReason)
       expect(menu.contextSelectedAlbumKey.value).toBe(group.key)
       expect(menu.contextSelectedTrackId.value).toBeNull()
-      expect(menu.highlightedTrackId.value).toBe(3)
       expect(selectedTrackId.value).toBe(3)
 
       menu.closeContextMenu()
       expect(menu.contextSelectedAlbumKey.value).toBeNull()
-      expect(menu.highlightedTrackId.value).toBe(3)
+      expect(selectedTrackId.value).toBe(3)
       expect(restoreFocus).toHaveBeenCalledWith(
         { trackId: 1, source: 'album-artwork', openReason },
         openReason === 'keyboard',
@@ -367,32 +465,29 @@ describe('useLibraryContextMenu', () => {
     const { menu, group } = createMenu()
     menu.onOpenAlbumArtworkContextMenu(1, createMouseEvent())
     expect(menu.contextSelectedAlbumKey.value).toBe(group.key)
-    expect(menu.highlightedTrackId.value).toBeNull()
+    expect(menu.contextSelectedTrackId.value).toBeNull()
 
     menu.onOpenContextMenu(2, createMouseEvent())
     expect(menu.contextSelectedAlbumKey.value).toBeNull()
     expect(menu.contextSelectedTrackId.value).toBe(2)
-    expect(menu.highlightedTrackId.value).toBe(2)
 
     menu.onOpenAlbumArtworkContextMenu(1, createMouseEvent())
     menu.dispose()
     expect(menu.contextSelectedAlbumKey.value).toBeNull()
     expect(menu.contextSelectedTrackId.value).toBeNull()
-    expect(menu.highlightedTrackId.value).toBeNull()
   })
 
   it('preserves explicit selection while menu highlights follow their own lifecycle', () => {
     const { menu, selectedTrackId } = createMenu()
     selectedTrackId.value = 2
     menu.onOpenContextMenu(1, createMouseEvent())
-    expect(menu.highlightedTrackId.value).toBe(1)
+    expect(menu.contextSelectedTrackId.value).toBe(1)
     menu.closeContextMenu()
-    expect(menu.highlightedTrackId.value).toBe(2)
     expect(selectedTrackId.value).toBe(2)
 
     menu.onOpenContextMenu(3, createMouseEvent())
     menu.closeContextMenu('view-switch')
-    expect(menu.highlightedTrackId.value).toBe(2)
+    expect(selectedTrackId.value).toBe(2)
   })
 
   it('keeps an explicitly selected track selected when its context menu is reopened', () => {
@@ -403,19 +498,17 @@ describe('useLibraryContextMenu', () => {
       menu.onOpenContextMenu(2, createMouseEvent())
       expect(menu.contextMenu.value?.trackId).toBe(2)
       expect(menu.contextSelectedTrackId.value).toBe(2)
-      expect(menu.highlightedTrackId.value).toBe(2)
       expect(selectedTrackId.value).toBe(2)
       menu.closeContextMenu()
       expect(menu.contextSelectedTrackId.value).toBeNull()
-      expect(menu.highlightedTrackId.value).toBe(2)
+      expect(selectedTrackId.value).toBe(2)
     }
 
     menu.onOpenContextMenu(1, createMouseEvent())
     expect(menu.contextSelectedTrackId.value).toBe(1)
-    expect(menu.highlightedTrackId.value).toBe(1)
     expect(selectedTrackId.value).toBe(2)
     menu.closeContextMenu()
-    expect(menu.highlightedTrackId.value).toBe(2)
+    expect(selectedTrackId.value).toBe(2)
   })
 
   it('hands the return target to view-switch without restoring focus', () => {

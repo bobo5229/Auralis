@@ -73,6 +73,7 @@ const {
   libraryCatalogClient,
 )
 const loadError = computed(() => (catalogError.value ? t('albums.status.loadError') : null))
+const pageRef = ref<HTMLElement | null>(null)
 const scrollRef = ref<HTMLElement | null>(null)
 const indexScrollTop = ref(0)
 const albumMenu = useAlbumContextMenu({
@@ -154,8 +155,7 @@ const {
   grid: gridLayout,
   getVirtualRows: () => virtualRows.value,
   requestCancel: () => emit('cancel-layout-transition'),
-  getIndex: () =>
-    scrollRef.value?.parentElement?.querySelector<HTMLElement>('.main-artist-index') ?? null,
+  getIndex: () => pageRef.value?.querySelector<HTMLElement>('.main-artist-index') ?? null,
 })
 watch(metadataOccupancy, () => {
   if (isLayoutTransitionActive.value) emit('cancel-layout-transition')
@@ -263,11 +263,7 @@ defineExpose<AlbumLayoutTransitionParticipant>(layoutTransition)
 </script>
 
 <template>
-  <section class="albums-page main-page-frame relative">
-    <div v-if="hasPageParameters" class="albums-toolbar">
-      <PageParameterTrigger />
-    </div>
-
+  <section ref="pageRef" class="albums-page main-page-frame relative">
     <MainPageStatus v-if="isLoading" kind="loading" :title="t('albums.status.loading')" />
     <MainPageStatus
       v-else-if="loadError"
@@ -331,16 +327,19 @@ defineExpose<AlbumLayoutTransitionParticipant>(layoutTransition)
           :action-label="t('albums.status.manageSources')"
           @action="openSettings('library')"
         />
-        <ArtistLetterIndex
-          v-if="albums.length > 0"
-          class="main-artist-index"
-          :anchors="artistAnchors"
-          :current="currentLetter"
-          :label="t('albums.cd.indexPage.letters')"
-          @select="jumpToArtist"
-        />
       </div>
     </template>
+
+    <ArtistLetterIndex
+      v-if="albums.length > 0 || hasPageParameters"
+      class="main-artist-index"
+      :anchors="artistAnchors"
+      :current="currentLetter"
+      :label="t('albums.cd.indexPage.letters')"
+      @select="jumpToArtist"
+    >
+      <PageParameterTrigger v-if="hasPageParameters" />
+    </ArtistLetterIndex>
 
     <AlbumGridTransitionLayer ref="transitionLayerRef" />
 
@@ -442,13 +441,6 @@ defineExpose<AlbumLayoutTransitionParticipant>(layoutTransition)
   padding-top: 0;
 }
 
-.albums-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  /* Align with the covers, excluding their shadow gutters and the letter index. */
-  padding: 8px 48px 8px 20px;
-}
-
 .albums-page-body {
   display: flex;
   flex-direction: column;
@@ -464,7 +456,7 @@ defineExpose<AlbumLayoutTransitionParticipant>(layoutTransition)
   overflow-y: auto;
   scrollbar-width: none;
   scrollbar-gutter: auto;
-  /* Separate the first covers from the persistent toolbar. */
+  /* Leave room for the first covers' shadows. */
   padding-top: 12px;
   padding-bottom: var(--auralis-playbar-safe-area);
 }

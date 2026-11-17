@@ -1,9 +1,10 @@
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, ref, shallowRef, watch } from 'vue'
 import { animateProgress } from '@renderer/shared/animation/motion'
 import type { MotionQuery } from '@renderer/shared/animation/motionPreference'
 import type { CdAlbumInfo } from '../types/cdAlbumInfo'
 import type { CdCanvasTheme } from './useCdCanvasTheme'
 import { createCdStage, type CdPlaybackRingState } from '../utils/cdStageController'
+import type { CdDiscProjection } from '../utils/cdDiscProjection'
 import {
   moveSurfaceIndicator as moveSurfaceIndicatorAnimation,
   resetSurfaceIndicator,
@@ -31,6 +32,7 @@ export function useCdRoomScene(options: Options) {
   const { reducedMotion, settleInfo, setRapidBrowse, back } = options
   const pageRef = ref<HTMLElement | null>(null)
   const stageRef = ref<HTMLElement | null>(null)
+  const discProjection = shallowRef<CdDiscProjection | null>(null)
   const trackPanelRef = ref<HTMLElement | null>(null)
   const controlsRef = ref<HTMLElement | null>(null)
   const surfaceSwitchRef = ref<HTMLElement | null>(null)
@@ -316,6 +318,9 @@ export function useCdRoomScene(options: Options) {
           }
         },
         change: focusChange,
+        projectionChange: (projection) => {
+          discProjection.value = projection
+        },
         beforeMove: (move) => {
           fadePlaybackInformation(false, move)
           return () => {
@@ -360,12 +365,14 @@ export function useCdRoomScene(options: Options) {
     stopPlaybackRingWatch = null
     controller?.dispose()
     controller = null
+    discProjection.value = null
     stageRef.value?.append(...departingDiscs)
   }
 
   return {
     pageRef,
     stageRef,
+    discProjection,
     trackPanelRef,
     controlsRef,
     surfaceSwitchRef,

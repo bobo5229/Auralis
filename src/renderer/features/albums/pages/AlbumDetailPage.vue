@@ -105,10 +105,14 @@ function measureShortCover(): void {
   shortCoverSize.value = Math.max(96, Math.min(480, viewport.clientWidth - 48, available))
 }
 useResizeObserver([detailRootRef, shortSummaryRef], measureShortCover)
-watch([isShortAlbum, albumArtist, albumTitle], async () => {
-  await nextTick()
-  measureShortCover()
-}, { flush: 'post' })
+watch(
+  [isShortAlbum, albumArtist, albumTitle],
+  async () => {
+    await nextTick()
+    measureShortCover()
+  },
+  { flush: 'post' },
+)
 const isEffectsActive = computed(() => hasRenderableData.value && !props.isEntering)
 const {
   albumGenrePills,
@@ -249,7 +253,6 @@ onBeforeUnmount(() => {
 
 <template>
   <DefineAlbumInfo>
-
     <div class="album-hero-content-stage">
       <!-- 核心文本与专辑元数据 -->
       <div class="album-hero-zone-primary">
@@ -307,7 +310,6 @@ onBeforeUnmount(() => {
     </div>
   </DefineAlbumInfo>
   <DefineAlbumFooter>
-
     <div v-if="heroLegalLine" class="album-hero-footer-stage select-none">
       <p class="album-hero-legal-text">
         {{ songValues(heroLegalLine) }}
@@ -315,7 +317,6 @@ onBeforeUnmount(() => {
     </div>
   </DefineAlbumFooter>
   <DefineAlbumTracks>
-
     <div class="album-body-grid">
       <AlbumDetailTrackList
         :max-visible-tracks="16"
@@ -347,7 +348,8 @@ onBeforeUnmount(() => {
       <div
         class="album-detail-wrapper"
         :class="{ 'album-detail-wrapper--short': isShortAlbum }"
-        :style="isShortAlbum ? { '--short-cover-size': shortCoverSize + 'px' } : undefined">
+        :style="isShortAlbum ? { '--short-cover-size': shortCoverSize + 'px' } : undefined"
+      >
         <!-- Phase 1: Hero 巨幕 Banner -->
         <section
           class="album-hero-billboard"
@@ -1113,7 +1115,12 @@ onBeforeUnmount(() => {
 }
 
 .album-short-summary {
+  /* Keep the reading area near 1.4 times the 480px cover, plus its inline gutters.
+     A fixed cap avoids coupling summary wrapping to the measured cover height. */
+  width: 100%;
+  max-width: calc(672px + var(--album-detail-inline-padding) * 2);
   min-width: 0;
+  margin-inline: auto;
   padding-bottom: 12px;
 }
 
@@ -1155,7 +1162,7 @@ onBeforeUnmount(() => {
 }
 
 .album-short-summary .album-hero-actions {
-  align-self: center;
+  align-self: flex-start;
   flex-shrink: 0;
 }
 

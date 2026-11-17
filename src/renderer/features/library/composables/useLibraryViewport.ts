@@ -43,6 +43,10 @@ export function useLibraryViewport(options: {
   selectedTrackId: () => number | null
   isDisposed: () => boolean
   flatRowHeight?: { readonly value: number }
+  flatHeaderHeight?: { readonly value: number }
+  flatPrefix?: {
+    readonly value: { height: number; items: readonly { top: number; height: number }[] }
+  }
   onViewSwitchComplete?: (targetTrackId: number) => void
 }) {
   const firstVisibleTrackIndex = ref(0)
@@ -64,6 +68,42 @@ export function useLibraryViewport(options: {
     return Number.isFinite(candidate) && candidate > 0
       ? candidate
       : LIBRARY_LAYOUT_METRICS.flatRowHeight
+  }
+
+  function currentFlatHeaderHeight(): number {
+    return options.flatHeaderHeight?.value ?? LIBRARY_LAYOUT_METRICS.flatHeaderHeight
+  }
+
+  function flatGeometry(index: number, rowHeight = currentFlatRowHeight()) {
+    const prefix = options.flatPrefix?.value
+    return (
+      prefix?.items[index] ?? {
+        top:
+          (prefix?.height ?? 0) +
+          currentFlatHeaderHeight() +
+          LIBRARY_LAYOUT_METRICS.flatRowsInset +
+          (index - (prefix?.items.length ?? 0)) * rowHeight,
+        height: rowHeight,
+      }
+    )
+  }
+
+  function flatVisibleIndex(scrollTop: number, rowHeight = currentFlatRowHeight()): number {
+    const prefix = options.flatPrefix?.value
+    if (prefix?.items.length && scrollTop < prefix.height) {
+      const visible = prefix.items.findIndex((item) => item.top + item.height > scrollTop)
+      return visible < 0 ? prefix.items.length - 1 : visible
+    }
+    return Math.max(
+      0,
+      Math.min(
+        options.tracks.value.length - 1,
+        (prefix?.items.length ?? 0) +
+          Math.floor(
+            (scrollTop - (prefix?.height ?? 0) - LIBRARY_LAYOUT_METRICS.flatRowsInset) / rowHeight,
+          ),
+      ),
+    )
   }
 
   function captureScrollGeneration(): number {
@@ -104,13 +144,7 @@ export function useLibraryViewport(options: {
     const index = options.derivedIndex.value.trackIndexById.get(trackId)
     if (index === undefined) return null
     if (!options.isCoverView.value) {
-      return {
-        top:
-          LIBRARY_LAYOUT_METRICS.flatHeaderHeight +
-          LIBRARY_LAYOUT_METRICS.flatRowsInset +
-          index * currentFlatRowHeight(),
-        height: currentFlatRowHeight(),
-      }
+      return flatGeometry(index)
     }
     const groupIndex = options.derivedIndex.value.albumGroupIndexByTrackId.get(trackId)
     if (groupIndex === undefined) return null
@@ -144,17 +178,9 @@ export function useLibraryViewport(options: {
     ) {
       return null
     }
-    const headerHeight = options.isCoverView.value ? 0 : LIBRARY_LAYOUT_METRICS.flatHeaderHeight
+    const headerHeight = options.isCoverView.value ? 0 : currentFlatHeaderHeight()
     const visibleTop = container.scrollTop + headerHeight
-    let index = Math.max(
-      0,
-      Math.min(
-        options.tracks.value.length - 1,
-        Math.floor(
-          (container.scrollTop - LIBRARY_LAYOUT_METRICS.flatRowsInset) / currentFlatRowHeight(),
-        ),
-      ),
-    )
+    let index = flatVisibleIndex(container.scrollTop)
     let coverAnchor: { groupIndex: number; rowIndex: number } | null = null
     if (options.isCoverView.value) {
       const starts = options.derivedIndex.value.albumGroupStartOffsets
@@ -245,7 +271,7 @@ export function useLibraryViewport(options: {
       viewMode: options.isCoverView.value ? 'cover' : 'flat',
       anchorTop: anchor?.top ?? null,
       rowHeight: anchor?.height ?? currentFlatRowHeight(),
-      headerHeight: options.isCoverView.value ? 0 : LIBRARY_LAYOUT_METRICS.flatHeaderHeight,
+      headerHeight: options.isCoverView.value ? 0 : currentFlatHeaderHeight(),
       maxScrollTop: Math.max(0, container.scrollHeight - container.clientHeight),
     })
     scheduleFirstVisibleTrackIndexUpdate()
@@ -258,15 +284,17 @@ export function useLibraryViewport(options: {
     const container = options.scrollRef.value
     if (!container) return
 
-    const nextIndex = resolveFirstVisibleTrackIndex({
-      scrollTop: container.scrollTop,
-      topInset: options.isCoverView.value ? COVER_TOP_INSET : LIBRARY_LAYOUT_METRICS.flatRowsInset,
-      isCoverView: options.isCoverView.value,
-      flatRowHeight: currentFlatRowHeight(),
-      trackCount: options.tracks.value.length,
-      virtualAlbumGroups: options.virtualAlbumGroups.value,
-      albumGroups: options.albumGroups.value,
-    })
+    const nextIndex = !options.isCoverView.value
+      ? flatVisibleIndex(container.scrollTop)
+      : resolveFirstVisibleTrackIndex({
+          scrollTop: container.scrollTop,
+          topInset: COVER_TOP_INSET,
+          isCoverView: options.isCoverView.value,
+          flatRowHeight: currentFlatRowHeight(),
+          trackCount: options.tracks.value.length,
+          virtualAlbumGroups: options.virtualAlbumGroups.value,
+          albumGroups: options.albumGroups.value,
+        })
     if (nextIndex !== firstVisibleTrackIndex.value) {
       firstVisibleTrackIndex.value = nextIndex
     }
@@ -310,9 +338,8 @@ export function useLibraryViewport(options: {
     const targetIndex = options.derivedIndex.value.trackIndexById.get(targetTrackId)
     if (targetIndex === undefined) return false
 
-    const headerHeight = LIBRARY_LAYOUT_METRICS.flatHeaderHeight
-    const targetRowTop =
-      targetIndex * currentFlatRowHeight() + headerHeight + LIBRARY_LAYOUT_METRICS.flatRowsInset
+    const headerHeight = currentFlatHeaderHeight()
+    const targetRowTop = flatGeometry(targetIndex).top
     const visibleViewportHeight = Math.max(0, container.clientHeight - headerHeight)
     const targetViewportTop = headerHeight + visibleViewportHeight * SCROLL_POSITION_RATIO
     container.scrollTop = Math.max(0, targetRowTop - targetViewportTop)
@@ -354,10 +381,7 @@ export function useLibraryViewport(options: {
     const targetIndex = options.derivedIndex.value.trackIndexById.get(targetTrackId)
     if (targetIndex === undefined) return false
 
-    container.scrollTop = Math.max(
-      0,
-      targetIndex * currentFlatRowHeight() + LIBRARY_LAYOUT_METRICS.flatRowsInset,
-    )
+    container.scrollTop = Math.max(0, flatGeometry(targetIndex).top - currentFlatHeaderHeight())
     scheduleFirstVisibleTrackIndexUpdate()
     return true
   }
@@ -382,16 +406,16 @@ export function useLibraryViewport(options: {
     }
 
     const anchorGeneration = userScrollGeneration
-    const inset = LIBRARY_LAYOUT_METRICS.flatRowsInset
+    // Featured covers do not depend on the ordinary list's row height.
+    if (container.scrollTop < (options.flatPrefix?.value.height ?? 0)) return
     let anchor = pendingFlatLayoutAnchor
     if (!anchor || anchor.generation !== anchorGeneration) {
-      const oldOffset = Math.max(0, container.scrollTop - inset)
-      const anchorIndex = Math.max(
-        0,
-        Math.min(options.tracks.value.length - 1, Math.floor(oldOffset / previousHeight)),
-      )
+      const anchorIndex = flatVisibleIndex(container.scrollTop, previousHeight)
       const trackId = options.tracks.value[anchorIndex]?.id ?? null
-      const rowOffset = oldOffset - anchorIndex * previousHeight
+      const rowOffset =
+        container.scrollTop +
+        currentFlatHeaderHeight() -
+        flatGeometry(anchorIndex, previousHeight).top
       anchor = {
         generation: anchorGeneration,
         index: anchorIndex,
@@ -415,14 +439,15 @@ export function useLibraryViewport(options: {
 
     const currentContainer = options.scrollRef.value
     if (!currentContainer) return
-    const currentInset = LIBRARY_LAYOUT_METRICS.flatRowsInset
     const targetIndex =
       anchor.trackId === null
         ? anchor.index
         : (options.derivedIndex.value.trackIndexById.get(anchor.trackId) ?? anchor.index)
     currentContainer.scrollTop = Math.max(
       0,
-      currentInset + (targetIndex + anchor.fraction) * nextHeight,
+      flatGeometry(targetIndex, nextHeight).top -
+        currentFlatHeaderHeight() +
+        anchor.fraction * nextHeight,
     )
     pendingFlatLayoutAnchor = null
     scheduleFirstVisibleTrackIndexUpdate()

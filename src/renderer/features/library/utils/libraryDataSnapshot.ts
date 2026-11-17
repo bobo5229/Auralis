@@ -58,6 +58,9 @@ export function createSmartPlaylistLibrarySnapshot(
       ...('preset' in detail.playlist.rule ? { preset: detail.playlist.rule.preset } : {}),
     },
     tracks: detail.tracks,
-    viewMode: detail.playlist.viewMode,
+    viewMode:
+      'preset' in detail.playlist.rule && detail.playlist.rule.preset === 'mostListened'
+        ? 'flat'
+        : detail.playlist.viewMode,
   }
 }

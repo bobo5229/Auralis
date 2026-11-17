@@ -4,13 +4,10 @@ import { currentArtistLetter, visibleIndex } from '@renderer/shared/artistIndexP
 import { buildArtistAnchors, resolveIndexArtist } from '@shared/utils/artistIndex'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useI18n } from 'vue-i18n'
-import { useElementSize } from '@vueuse/core'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { auralis } from '@renderer/shared/ipc/client'
 import { useSettingsDialog } from '@renderer/features/settings/composables/useSettingsDialog'
-import { rendererDiagnostics } from '@renderer/shared/diagnostics/rendererDiagnostics'
 import { useSongFontWeights } from '@renderer/features/appearance/composables/useSongFontWeights'
 import { useSongFontSizes } from '@renderer/features/appearance/composables/useSongFontSizes'
 import { useSongCoverInfoLayout } from '@renderer/features/appearance/composables/useSongCoverInfoLayout'
@@ -18,31 +15,24 @@ import { usePageParameterSource } from '@renderer/features/appearance/composable
 import { usePageParameters } from '@renderer/features/appearance/composables/usePageParameters'
 import PageParameterTrigger from '@renderer/features/appearance/components/PageParameterTrigger.vue'
 import SongRow from '../components/SongRow.vue'
+import MostPlayedTrack from '../components/MostPlayedTrack.vue'
 import FlatTrackColumnHeader from '../components/FlatTrackColumnHeader.vue'
 import FlatTrackColumnMenu from '../components/FlatTrackColumnMenu.vue'
 import AlbumCoverGroup from '../components/AlbumCoverGroup.vue'
-import type { LibraryAlbumGroup } from '../types/libraryAlbumGroup'
 import LibraryContextMenu from '../components/LibraryContextMenu.vue'
 import LibraryStatusState from '../components/LibraryStatusState.vue'
-import {
-  getAlbumGroupEstimatedHeight,
-  LIBRARY_LAYOUT_CSS_VARS,
-  LIBRARY_LAYOUT_METRICS,
-  DEFAULT_COVER_METADATA_LAYOUT,
-  type CoverMetadataLayout,
-} from '../constants/libraryLayoutMetrics'
+import { LIBRARY_LAYOUT_CSS_VARS, LIBRARY_LAYOUT_METRICS } from '../constants/libraryLayoutMetrics'
 import type { LibraryPageIdentity } from '../types/libraryPageIdentity'
 import type { LibraryViewMode } from '../types/libraryInteraction'
 import { getArtworkUrl } from '@renderer/shared/media/getArtworkUrl'
-import { getLibraryCatalogViewIndex } from '../utils/libraryCatalogViewIndex'
-import { getAlbumCoverDiscHeadingCount } from '../utils/albumCoverDiscHeadings'
 import { resolveLibrarySurfaceKind } from '../utils/librarySurface'
 import type { LibraryRouteScope } from '../utils/libraryRouteScope'
 import { usePlayback } from '@renderer/features/playback/composables/usePlayback'
 import { useLibraryFocusSession } from '../composables/useLibraryFocusSession'
+import { useLibraryInitialFolder } from '../composables/useLibraryInitialFolder'
+import { useLibraryVirtualLayout } from '../composables/useLibraryVirtualLayout'
 import { useLibraryViewport } from '../composables/useLibraryViewport'
 import { useLibraryContextMenu } from '../composables/useLibraryContextMenu'
-import { useLibraryFlatColumnLayout } from '../composables/useLibraryFlatColumnLayout'
 import { useLibraryCatalogLoader } from '../composables/useLibraryCatalogLoader'
 import { libraryCatalogClient, playlistCatalogClient } from '../utils/libraryCatalogClient'
 import { libraryNavigationViewportStore } from '../utils/libraryNavigationViewport'
@@ -81,19 +71,6 @@ const showPlayCount = computed(
 )
 const tracks = shallowRef<TrackListItem[]>([])
 const isLoading = ref(true)
-const rootState = ref<'loading' | 'missing' | 'configured' | 'error'>('loading')
-const rootId = ref<number | null>(null)
-const folderActionPending = ref(false)
-const folderActionError = ref('')
-const scanRetryRootId = ref<number | null>(null)
-let rootReadRevision = 0
-const emptyLibraryAction = computed(() => {
-  if (librarySurfaceKind.value !== 'library') return null
-  if (rootState.value === 'missing') return 'select-folder'
-  if (rootState.value === 'error') return 'retry-roots'
-  if (scanRetryRootId.value !== null) return 'retry-scan'
-  return null
-})
 const scrollRef = ref<HTMLElement | null>(null)
 const indexScrollTop = ref(0)
 const flatHeaderRef = ref<{
@@ -102,72 +79,6 @@ const flatHeaderRef = ref<{
 } | null>(null)
 const isFlatColumnResizeActive = ref(false)
 const isFlatColumnResizeTarget = ref(false)
-// content-box 排除底部播放栏安全区；只在容器尺寸变化时更新。
-const { height: coverViewportHeight, width: measuredFlatContainerWidth } = useElementSize(scrollRef)
-const flatContainerWidth = ref(0)
-let flatContainerWidthFrame = 0
-const coverLayout = computed<CoverMetadataLayout>(() => ({
-  ...coverInfo.metadataLayout.value,
-  artworkSize:
-    measuredFlatContainerWidth.value > 0 &&
-    measuredFlatContainerWidth.value < LIBRARY_LAYOUT_METRICS.coverCompactWidth
-      ? LIBRARY_LAYOUT_METRICS.coverCompactArtworkSize
-      : LIBRARY_LAYOUT_METRICS.coverArtworkSize,
-}))
-type MeasuredCoverColumn = { layoutKey: string; height: number }
-const measuredCoverColumns = shallowRef(new Map<string, MeasuredCoverColumn>())
-// Groups belong to one immutable catalog snapshot; scrolling must not rescan their tracks.
-const coverDiscHeadingCounts = new WeakMap<LibraryAlbumGroup, number>()
-const coverLayoutKeys = new WeakMap<Readonly<CoverMetadataLayout>, string>()
-function coverLayoutKey(layout: Readonly<CoverMetadataLayout>): string {
-  let key = coverLayoutKeys.get(layout)
-  if (key === undefined) {
-    key = JSON.stringify(layout)
-    coverLayoutKeys.set(layout, key)
-  }
-  return key
-}
-function coverDiscHeadingCount(group: LibraryAlbumGroup): number {
-  let count = coverDiscHeadingCounts.get(group)
-  if (count === undefined) {
-    count = getAlbumCoverDiscHeadingCount(group.tracks)
-    coverDiscHeadingCounts.set(group, count)
-  }
-  return count
-}
-const coverGroupByKey = computed(
-  () => new Map(albumGroups.value.map((group) => [group.key, group])),
-)
-
-function onCoverColumnMeasure(albumKey: string, height: number): void {
-  const layoutKey = coverLayoutKey(coverLayout.value)
-  const previous = measuredCoverColumns.value.get(albumKey)
-  if (previous?.layoutKey === layoutKey && Math.abs(previous.height - height) < 0.1) return
-  const group = coverGroupByKey.value.get(albumKey)
-  if (!group) return
-  const previousSize = getAlbumGroupSize(group)
-  const nextSize = getAlbumGroupEstimatedHeight(
-    group.tracks.length,
-    Boolean(group.releaseDate),
-    coverDiscHeadingCount(group),
-    coverLayout.value,
-    height,
-  )
-  if (Math.abs(previousSize - nextSize) < 0.1) {
-    // Most albums are taller than their cover column. Keep the measurement for future
-    // layout changes without invalidating every offset or resetting the virtualizer.
-    measuredCoverColumns.value.set(albumKey, { layoutKey, height })
-    return
-  }
-  const next = new Map(measuredCoverColumns.value)
-  next.set(albumKey, { layoutKey, height })
-  measuredCoverColumns.value = next
-}
-
-watch(tracks, () => {
-  measuredCoverColumns.value = new Map()
-})
-
 const LIBRARY_VIEW_MODE_KEY = 'auralis-library-view-mode'
 const COVER_TOP_INSET = LIBRARY_LAYOUT_METRICS.coverContentTopInset
 const smartPlaylistId = computed(() => {
@@ -220,18 +131,62 @@ interface FlatColumnMenuState {
 
 const flatColumnMenu = ref<FlatColumnMenuState | null>(null)
 
-const flatColumnLayoutState = useLibraryFlatColumnLayout({
-  containerWidth: flatContainerWidth,
-  showPlayCount,
+const {
+  emptyLibraryAction,
+  folderActionPending,
+  folderActionError,
+  refreshRootState,
+  selectInitialFolder,
+  retryInitialScan,
+} = useLibraryInitialFolder({
+  library: auralis.library,
+  isLibrary: computed(() => librarySurfaceKind.value === 'library'),
+  isSettingsOpen: useSettingsDialog().isSettingsOpen,
+  isDisposed: () => isPageUnmounted || hasLeftInstanceRoute,
+  t,
 })
-const flatColumnLayout = flatColumnLayoutState.layout
-const flatLayoutCssVars = computed<Record<string, string>>(() => ({
-  '--library-flat-row-height': `${flatColumnLayout.value.rowHeight}px`,
-  '--library-flat-artwork-size': `${flatColumnLayout.value.widths.artwork}px`,
-  '--library-flat-grid-template': flatColumnLayout.value.gridTemplateColumns,
-  '--library-flat-grid-gap': `${flatColumnLayout.value.gap}px`,
-  '--library-flat-grid-padding-inline': `${flatColumnLayout.value.paddingInline}px`,
-}))
+
+const {
+  coverViewportHeight,
+  coverLayout,
+  onCoverColumnMeasure,
+  flatColumnLayoutState,
+  flatColumnLayout,
+  flatLayoutCssVars,
+  featuredLayout,
+  featuredCount,
+  featuredTracks,
+  flatHeaderHeight,
+  virtualRows,
+  totalSize,
+  albumGroups,
+  canonicalAlbumIndex,
+  libraryDerivedIndex,
+  getAlbumGroupByTrackId,
+  virtualAlbumGroups,
+  albumGroupsTotalSize,
+  albumVirtualWindowStart,
+  prepareForegroundViewport,
+  dispose: disposeLibraryVirtualLayout,
+} = useLibraryVirtualLayout({
+  tracks,
+  scrollRef,
+  isCoverView,
+  showPlayCount,
+  metadataLayout: coverInfo.metadataLayout,
+  splitIndexArtists: computed(() => librarySurfaceKind.value === 'library'),
+  isLoading,
+  isInactive: () => isPageUnmounted || hasLeftInstanceRoute,
+  isPositioningForegroundViewport: () => isPositioningForegroundViewport.value,
+  viewport: {
+    captureScrollGeneration: () => viewport.captureScrollGeneration(),
+    isScrollInputCancelled: (generation) => viewport.isScrollInputCancelled(generation),
+    scheduleFirstVisibleTrackIndexUpdate: () => viewport.scheduleFirstVisibleTrackIndexUpdate(),
+    preserveFlatScrollAnchorForRowHeight: (previousHeight, nextHeight) =>
+      viewport.preserveFlatScrollAnchorForRowHeight(previousHeight, nextHeight),
+  },
+})
+
 const libraryPageStyle = computed(() => ({
   ...LIBRARY_LAYOUT_CSS_VARS,
   ...flatLayoutCssVars.value,
@@ -240,86 +195,6 @@ const libraryPageStyle = computed(() => ({
   ...songFontWeightStyle.value,
   ...songFontSizeStyle.value,
 }))
-
-watch(measuredFlatContainerWidth, (width) => {
-  if (flatContainerWidthFrame) window.cancelAnimationFrame(flatContainerWidthFrame)
-  flatContainerWidthFrame = window.requestAnimationFrame(() => {
-    flatContainerWidthFrame = 0
-    if (isPageUnmounted || !Number.isFinite(width)) return
-    flatContainerWidth.value = Math.max(0, width)
-  })
-})
-
-const rowVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: tracks.value.length,
-    enabled: !isCoverView.value,
-    getScrollElement: () => scrollRef.value,
-    estimateSize: () => flatColumnLayout.value.rowHeight,
-    paddingStart: LIBRARY_LAYOUT_METRICS.flatHeaderHeight + LIBRARY_LAYOUT_METRICS.flatRowsInset,
-    overscan: 12,
-  })),
-)
-
-const virtualRows = computed(() => rowVirtualizer.value.getVirtualItems())
-const totalSize = computed(() => rowVirtualizer.value.getTotalSize())
-
-function getAlbumGroupSize(
-  group: LibraryAlbumGroup,
-  metadataLayout: Readonly<CoverMetadataLayout> = coverLayout.value,
-  columns: ReadonlyMap<string, MeasuredCoverColumn> = measuredCoverColumns.value,
-): number {
-  const measured = columns.get(group.key)
-  return getAlbumGroupEstimatedHeight(
-    group.tracks.length,
-    Boolean(group.releaseDate),
-    coverDiscHeadingCount(group),
-    metadataLayout,
-    measured?.layoutKey === coverLayoutKey(metadataLayout) ? measured.height : undefined,
-  )
-}
-
-const libraryCatalogViewIndex = computed(() =>
-  getLibraryCatalogViewIndex(
-    tracks.value,
-    (group) =>
-      getAlbumGroupEstimatedHeight(
-        group.tracks.length,
-        Boolean(group.releaseDate),
-        coverDiscHeadingCount(group),
-        DEFAULT_COVER_METADATA_LAYOUT,
-      ),
-    librarySurfaceKind.value === 'library',
-  ),
-)
-const albumGroups = computed(() => libraryCatalogViewIndex.value.albumGroups)
-const canonicalAlbumIndex = computed(() => getLibraryCatalogViewIndex(tracks.value, () => 0))
-// Layout changes only rebuild group offsets, rather than regrouping the entire track catalog.
-const libraryDerivedIndex = computed(() => {
-  const index = libraryCatalogViewIndex.value
-  let offset = 0
-  const albumGroupStartOffsets = index.albumGroups.map((group) => {
-    const start = offset
-    offset += getAlbumGroupSize(group)
-    return start
-  })
-  return { ...index, albumGroupStartOffsets }
-})
-
-function getAlbumGroupByTrackId(trackId: number): LibraryAlbumGroup | null {
-  const groupIndex = libraryDerivedIndex.value.albumGroupIndexByTrackId.get(trackId)
-  return groupIndex === undefined ? null : (albumGroups.value[groupIndex] ?? null)
-}
-
-const albumVirtualizer = useVirtualizer(
-  computed(() => ({
-    count: albumGroups.value.length,
-    enabled: isCoverView.value,
-    getScrollElement: () => scrollRef.value,
-    estimateSize: (index) => getAlbumGroupSize(albumGroups.value[index]),
-    overscan: 2,
-  })),
-)
 
 const artistAnchors = computed(() =>
   isCoverView.value
@@ -335,9 +210,6 @@ function jumpToArtist(index: number): void {
   if (track) viewport.scrollRenderedTrackToTop(track.id)
 }
 
-const virtualAlbumGroups = computed(() => albumVirtualizer.value.getVirtualItems())
-const albumGroupsTotalSize = computed(() => albumVirtualizer.value.getTotalSize())
-const albumVirtualWindowStart = computed(() => virtualAlbumGroups.value[0]?.start ?? 0)
 const currentLetter = computed(() => {
   const index = isCoverView.value
     ? visibleIndex(virtualAlbumGroups.value, indexScrollTop.value - COVER_TOP_INSET)
@@ -359,6 +231,8 @@ const viewport = useLibraryViewport({
   selectedTrackId: () => playback.state.selectedTrackId,
   isDisposed: () => isPageUnmounted || hasLeftInstanceRoute,
   flatRowHeight: computed(() => flatColumnLayout.value.rowHeight),
+  flatPrefix: featuredLayout,
+  flatHeaderHeight,
   onViewSwitchComplete: (targetTrackId) => focusSession.onViewSwitchComplete(targetTrackId),
 })
 
@@ -417,21 +291,6 @@ function leaveLibraryViewport(): void {
 onBeforeRouteLeave(leaveLibraryViewport)
 onBeforeRouteUpdate(leaveLibraryViewport)
 
-async function prepareForegroundViewport(isRequestCurrent: () => boolean): Promise<void> {
-  await nextTick()
-  if (!isRequestCurrent()) return
-  const container = scrollRef.value
-  if (!container) return
-  // Measure before restoring so responsive columns don't alter row height a
-  // frame later and move the returned viewport after it becomes visible.
-  if (flatContainerWidthFrame) window.cancelAnimationFrame(flatContainerWidthFrame)
-  flatContainerWidthFrame = 0
-  flatContainerWidth.value = container.clientWidth
-  rowVirtualizer.value.measure()
-  albumVirtualizer.value.measure()
-  await nextTick()
-}
-
 async function restoreNavigationViewport(isRequestCurrent: () => boolean): Promise<boolean> {
   if (!navigationRestorePending || !pageIdentity.value) return false
   const saved = libraryNavigationViewportStore.get(pageIdentity.value)
@@ -452,63 +311,6 @@ async function restoreNavigationViewport(isRequestCurrent: () => boolean): Promi
   return true
 }
 
-watch(
-  () => flatColumnLayout.value.rowHeight,
-  (nextHeight, previousHeight) => {
-    if (nextHeight === previousHeight) return
-    if (!isPositioningForegroundViewport.value) {
-      void viewport.preserveFlatScrollAnchorForRowHeight(previousHeight, nextHeight)
-    }
-    rowVirtualizer.value.measure()
-  },
-)
-
-let coverLayoutRevision = 0
-watch(
-  [coverLayout, measuredCoverColumns],
-  async ([layout, columns], [previousLayout, previousColumns]) => {
-    const revision = ++coverLayoutRevision
-    const container = scrollRef.value
-    const trackSnapshot = tracks.value
-    const generation = viewport.captureScrollGeneration()
-    let targetScrollTop = container?.scrollTop ?? 0
-    // Keep the same album and offset visible when preceding cover columns change height.
-    let previousOffset = COVER_TOP_INSET
-    let nextOffset = COVER_TOP_INSET
-    for (const group of albumGroups.value) {
-      const previousHeight = getAlbumGroupSize(group, previousLayout, previousColumns)
-      const nextHeight = getAlbumGroupSize(group, layout, columns)
-      if (targetScrollTop < previousOffset + previousHeight) {
-        targetScrollTop =
-          nextOffset + Math.max(0, Math.min(targetScrollTop - previousOffset, nextHeight - 1))
-        break
-      }
-      previousOffset += previousHeight
-      nextOffset += nextHeight
-    }
-    if ((container?.scrollTop ?? 0) <= COVER_TOP_INSET) targetScrollTop = container?.scrollTop ?? 0
-    albumVirtualizer.value.measure()
-    await nextTick()
-    if (
-      !container ||
-      !isCoverView.value ||
-      isPageUnmounted ||
-      hasLeftInstanceRoute ||
-      isLoading.value ||
-      isPositioningForegroundViewport.value ||
-      tracks.value !== trackSnapshot ||
-      revision !== coverLayoutRevision ||
-      viewport.isScrollInputCancelled(generation)
-    )
-      return
-    container.scrollTop = Math.min(
-      targetScrollTop,
-      Math.max(0, container.scrollHeight - container.clientHeight),
-    )
-    viewport.scheduleFirstVisibleTrackIndexUpdate()
-  },
-)
-
 function onSelect(trackId: number) {
   keyboardFocusTrackId.value = trackId
   playback.selectTrack(trackId)
@@ -525,7 +327,6 @@ const {
   contextMenu,
   contextSelectedTrackId,
   contextSelectedAlbumKey,
-  highlightedTrackId,
   contextMenuAnchor,
   contextMenuTrackTitle,
   contextMenuAlbumTitle,
@@ -557,7 +358,6 @@ const {
     return group === undefined ? [] : index.albumGroups[group].tracks
   },
   currentTrackId: () => playback.state.currentTrackId,
-  selectedTrackId: () => playback.state.selectedTrackId,
   onTrackActivated: (trackId) => {
     keyboardFocusTrackId.value = trackId
   },
@@ -721,78 +521,6 @@ function restoreDefaultFlatColumns(): void {
   flatColumnLayoutState.reset()
 }
 
-async function refreshRootState(): Promise<void> {
-  const revision = ++rootReadRevision
-  try {
-    const roots = await auralis.library.getRoots()
-    if (isPageUnmounted || hasLeftInstanceRoute || revision !== rootReadRevision) return
-    const nextRootId = roots[0]?.id ?? null
-    if (nextRootId !== rootId.value) scanRetryRootId.value = null
-    folderActionError.value = ''
-    rootId.value = nextRootId
-    rootState.value = nextRootId === null ? 'missing' : 'configured'
-  } catch (cause) {
-    if (isPageUnmounted || hasLeftInstanceRoute || revision !== rootReadRevision) return
-    rootState.value = 'error'
-    folderActionError.value = t('settings.library.errors.loadState')
-    rendererDiagnostics.error({
-      scope: 'library.initialFolder',
-      message: 'Failed to read library roots',
-      cause,
-    })
-  }
-}
-
-async function startInitialScan(selectedRootId: number): Promise<void> {
-  folderActionPending.value = true
-  folderActionError.value = ''
-  try {
-    await auralis.library.startScan(selectedRootId)
-    if (isPageUnmounted || hasLeftInstanceRoute) return
-    scanRetryRootId.value = null
-  } catch (cause) {
-    if (isPageUnmounted || hasLeftInstanceRoute) return
-    scanRetryRootId.value = selectedRootId
-    folderActionError.value = t('settings.library.errors.startScan')
-    rendererDiagnostics.error({
-      scope: 'library.initialFolder',
-      message: 'Failed to start initial library scan',
-      cause,
-    })
-  } finally {
-    folderActionPending.value = false
-  }
-}
-
-async function selectInitialFolder(): Promise<void> {
-  if (folderActionPending.value || rootState.value !== 'missing') return
-  folderActionPending.value = true
-  folderActionError.value = ''
-  try {
-    const result = await auralis.library.selectRoot()
-    if (isPageUnmounted || hasLeftInstanceRoute || result.canceled || !result.root) return
-    ++rootReadRevision
-    rootId.value = result.root.id
-    rootState.value = 'configured'
-    await startInitialScan(result.root.id)
-  } catch (cause) {
-    if (isPageUnmounted || hasLeftInstanceRoute) return
-    folderActionError.value = t('settings.library.errors.selectFolder')
-    rendererDiagnostics.error({
-      scope: 'library.initialFolder',
-      message: 'Failed to select initial library folder',
-      cause,
-    })
-  } finally {
-    folderActionPending.value = false
-  }
-}
-
-function retryInitialScan(): void {
-  if (folderActionPending.value || scanRetryRootId.value === null) return
-  void startInitialScan(scanRetryRootId.value)
-}
-
 const {
   initialLoadError,
   isPositioningForegroundViewport,
@@ -835,17 +563,6 @@ onMounted(async () => {
   await loadLibraryData('foreground')
 })
 
-watch(useSettingsDialog().isSettingsOpen, (isOpen, wasOpen) => {
-  if (
-    wasOpen &&
-    !isOpen &&
-    librarySurfaceKind.value === 'library' &&
-    !isPageUnmounted &&
-    !hasLeftInstanceRoute
-  )
-    void refreshRootState()
-})
-
 watch(
   () => route.fullPath,
   async () => {
@@ -862,10 +579,8 @@ watch(
 
 onBeforeUnmount(() => {
   isPageUnmounted = true
-  if (flatContainerWidthFrame) window.cancelAnimationFrame(flatContainerWidthFrame)
-  flatContainerWidthFrame = 0
+  disposeLibraryVirtualLayout()
   flatColumnMenu.value = null
-  flatColumnLayoutState.cancelPreview()
   disposeLibraryViewport()
   disposeLibraryContextMenu()
   disposeLibraryCatalogLoader()
@@ -896,10 +611,7 @@ onBeforeUnmount(() => {
         {{ t('library.status.retry') }}
       </button>
     </div>
-    <div class="library-list-frame relative flex min-h-0 min-w-0 flex-1 flex-col" :class="{ 'library-list-frame--flat-parameters': hasPageParameters && !isCoverView }">
-      <div v-if="hasPageParameters" class="page-parameter-tools" :class="{ 'page-parameter-tools--flat': !isCoverView }">
-        <PageParameterTrigger />
-      </div>
+    <div class="library-list-frame relative flex min-h-0 min-w-0 flex-1 flex-col">
       <LibraryStatusState v-if="isLoading" kind="loading" />
 
       <LibraryStatusState
@@ -946,7 +658,38 @@ onBeforeUnmount(() => {
                     position: 'relative',
                   }"
                 >
+                  <div
+                    v-if="featuredCount"
+                    class="most-played-feature"
+                    :class="{
+                      'most-played-feature--stacked': featuredLayout.stacked,
+                      'most-played-feature--compact': featuredLayout.compact,
+                      'most-played-feature--single': featuredCount === 1,
+                    }"
+                    :style="{
+                      height: `${featuredLayout.height}px`,
+                      padding: `${featuredLayout.inset}px`,
+                      gap: `${featuredLayout.gap}px`,
+                    }"
+                  >
+                    <MostPlayedTrack
+                      v-for="(track, index) in featuredTracks"
+                      :key="track.id"
+                      :track="track"
+                      :rank="index + 1"
+                      :now-playing="playback.state.currentTrackId === track.id"
+                      :is-playing="playback.state.isPlaying"
+                      :selected="playback.state.selectedTrackId === track.id"
+                      :context-selected="contextSelectedTrackId === track.id"
+                      :focused="keyboardFocusTrackId === track.id"
+                      @select="onSelect"
+                      @play="onPlay"
+                      @focus="onRowFocus"
+                      @open-context-menu="openSongRowContextMenu"
+                    />
+                  </div>
                   <FlatTrackColumnHeader
+                    v-if="!showPlayCount"
                     ref="flatHeaderRef"
                     :layout="flatColumnLayout"
                     :resizing="isFlatColumnResizeActive"
@@ -965,7 +708,7 @@ onBeforeUnmount(() => {
                     :index="virtualRow.index"
                     :now-playing="playback.state.currentTrackId === tracks[virtualRow.index].id"
                     :is-playing="playback.state.isPlaying"
-                    :selected="highlightedTrackId === tracks[virtualRow.index].id"
+                    :selected="playback.state.selectedTrackId === tracks[virtualRow.index].id"
                     :context-selected="contextSelectedTrackId === tracks[virtualRow.index].id"
                     :focused="keyboardFocusTrackId === tracks[virtualRow.index].id"
                     :artwork-url="getArtworkUrl(tracks[virtualRow.index].artworkCacheKey)"
@@ -1008,7 +751,7 @@ onBeforeUnmount(() => {
                       :start-offset="virtualGroup.start + COVER_TOP_INSET"
                       :now-playing-track-id="playback.state.currentTrackId"
                       :is-playing="playback.state.isPlaying"
-                      :selected-track-id="highlightedTrackId"
+                      :selected-track-id="playback.state.selectedTrackId"
                       :context-selected-track-id="contextSelectedTrackId"
                       :artwork-context-selected="
                         contextSelectedAlbumKey === albumGroups[virtualGroup.index].key
@@ -1034,15 +777,17 @@ onBeforeUnmount(() => {
             </div>
           </Transition>
         </div>
-        <ArtistLetterIndex
-          v-if="librarySurfaceKind === 'library'"
-          class="main-artist-index"
-          :anchors="artistAnchors"
-          :current="currentLetter"
-          :label="t('albums.cd.indexPage.letters')"
-          @select="jumpToArtist"
-        />
       </div>
+      <ArtistLetterIndex
+        v-if="librarySurfaceKind === 'library' && (tracks.length > 0 || hasPageParameters)"
+        class="main-artist-index"
+        :anchors="artistAnchors"
+        :current="currentLetter"
+        :label="t('albums.cd.indexPage.letters')"
+        @select="jumpToArtist"
+      >
+        <PageParameterTrigger v-if="hasPageParameters" />
+      </ArtistLetterIndex>
     </div>
 
     <LibraryContextMenu
@@ -1090,22 +835,61 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.page-parameter-tools { display: flex; flex: 0 0 auto; justify-content: flex-end; padding: 8px 28px 8px 0; }
-.page-parameter-tools--flat {
-  position: absolute;
-  top: 2px;
-  right: 0;
-  z-index: 31;
-  padding: 0;
+.most-played-feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  box-shadow: inset 0 -1px var(--auralis-border-subtle);
 }
-.page-parameter-tools--flat :deep(.page-parameter-trigger) {
-  width: 28px;
-  height: 28px;
-  flex-basis: 28px;
-  font-size: 16px;
+.most-played-feature > :first-child {
+  grid-row: 1 / -1;
+  border-right: 1px solid var(--auralis-border-subtle);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 24px;
 }
-.library-list-frame--flat-parameters :deep(.main-artist-index) {
-  top: 40px;
+.most-played-feature > :last-child:nth-child(2) {
+  grid-row: 1 / -1;
+}
+.most-played-feature--compact {
+  --most-played-lead-artwork: 148px;
+  --most-played-artwork: 80px;
+}
+.most-played-feature--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.most-played-feature--single > :first-child {
+  border-right: 0;
+}
+.most-played-feature--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  grid-auto-rows: 128px;
+}
+.most-played-feature--stacked > :first-child,
+.most-played-feature--stacked > :last-child:nth-child(2) {
+  grid-row: auto;
+}
+.most-played-feature--stacked > :first-child {
+  flex-direction: row;
+  align-items: center;
+  border-right: 0;
+  padding-right: 12px;
+}
+.most-played-feature--stacked :deep(.most-played-track--lead .most-played-artwork) {
+  width: 80px;
+}
+.most-played-feature--stacked :deep(.most-played-track--lead .most-played-copy) {
+  display: block;
+  flex: 1;
+}
+.most-played-feature--stacked :deep(.most-played-track--lead .most-played-title) {
+  font-size: var(--auralis-type-section-size);
+  line-height: var(--auralis-type-section-line-height);
+}
+.most-played-feature--stacked :deep(.most-played-track--lead .most-played-count) {
+  margin-top: 12px;
 }
 .library-cover-virtual-window {
   box-sizing: border-box;

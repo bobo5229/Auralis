@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Auralis · 选中态对照</title>
+    <link rel="stylesheet" href="../../../src/renderer/app/styles/typography.css" />
+    <link rel="stylesheet" href="../../../src/renderer/app/styles/harmony-fonts.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true">
+      <defs>
+        <symbol id="song" viewBox="0 0 24 24">
+          <ellipse cx="7.5" cy="18" rx="3.5" ry="2.7" />
+          <path d="M11 18V3.5l9 3" />
+        </symbol>
+        <symbol id="albums" viewBox="0 0 24 24">
+          <path d="m12 3-9 5 9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" />
+        </symbol>
+        <symbol id="search" viewBox="0 0 24 24">
+          <circle cx="10.5" cy="10.5" r="7" />
+          <path d="m16 16 5 5" />
+        </symbol>
+        <symbol id="history" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </symbol>
+        <symbol id="archive" viewBox="0 0 24 24">
+          <rect x="4" y="3" width="16" height="18" rx="2" />
+          <path d="M2.5 7H5M2.5 12H5M2.5 17H5M9 11v3m3-6v9m3-7v5" />
+        </symbol>
+        <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10" /></symbol>
+        <symbol id="bars" viewBox="0 0 24 24"><path d="M5 9v6m5-11v16m5-13v10m5-7v4" /></symbol>
+        <symbol id="play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z" /></symbol>
+        <symbol id="pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></symbol>
+        <symbol id="more" viewBox="0 0 24 24">
+          <circle cx="5" cy="12" r="1" />
+          <circle cx="12" cy="12" r="1" />
+          <circle cx="19" cy="12" r="1" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="demo-header">
+      <div>
+        <p class="eyebrow">AURALIS / INTERACTION STUDY</p>
+        <h1>让每一种状态，都有明确含义。</h1>
+        <p class="intro">
+          左侧复现现有规则，右侧尝试统一。两边的选择和播放状态同步，方便直接比较。
+        </p>
+      </div>
+      <div class="controls">
+        <button id="reset">重置演示</button
+        ><button id="theme" aria-pressed="false">浅色预览</button>
+      </div>
+    </header>
+    <div class="legend" aria-label="建议方案的状态规则">
+      <span><i class="sample hover-sample"></i>悬停 · 轻底色</span>
+      <span><i class="sample select-sample"></i>选中 · 柔和主题色 + 标记</span>
+      <span><i class="sample focus-sample"></i>键盘焦点 · 描边</span>
+      <span
+        ><svg><use href="#bars" /></svg>播放 · 独立标识</span
+      >
+    </div>
+    <main class="comparison" id="comparison"></main>
+    <footer class="demo-footer">
+      <span
+        >试一试：单击选择 · 双击切换模拟播放 · 右键 / … 打开菜单 · Tab 查看焦点 · 歌曲列表支持 ↑
+        ↓</span
+      ><span>独立交互原型 · 示例数据 · 不播放音频</span>
+    </footer>
+    <p id="announcement" class="sr-only" role="status"></p>
+    <script src="demo.js"></script>
+  </body>
+</html>

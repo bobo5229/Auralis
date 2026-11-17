@@ -11,8 +11,9 @@ import {
   shellTestDocument as doc,
   shellTestRenderer as renderer,
 } from '@renderer/testUtils/rendererTestHost'
-import { libraryCatalogClient } from '../utils/libraryCatalogClient'
+import { libraryCatalogClient, playlistCatalogClient } from '../utils/libraryCatalogClient'
 import { libraryNavigationViewportStore } from '../utils/libraryNavigationViewport'
+import { useSettingsDialog } from '@renderer/features/settings/composables/useSettingsDialog'
 import LibraryPage from './LibraryPage.vue'
 import zhHans from '../../../locales/zh-Hans.json'
 import en from '../../../locales/en.json'
@@ -34,7 +35,11 @@ const fixture = vi.hoisted(() => ({
   select: vi.fn(),
   play: vi.fn(),
   measure: vi.fn(),
-  sizes: [] as Array<{ target: { value: unknown }; height: { value: number } }>,
+  sizes: [] as Array<{
+    target: { value: unknown }
+    height: { value: number }
+    width: { value: number }
+  }>,
   leave: null as null | (() => void),
   route: { name: 'library', fullPath: '/songs', params: {}, query: {} },
 }))
@@ -82,8 +87,9 @@ vi.mock('@vueuse/core', async () => {
   return {
     useElementSize: (target: { value: unknown }) => {
       const height = ref(600)
-      fixture.sizes.push({ target, height })
-      return { width: ref(900), height }
+      const width = ref(900)
+      fixture.sizes.push({ target, height, width })
+      return { width, height }
     },
   }
 })
@@ -130,7 +136,10 @@ vi.mock('../components/LibraryContextMenu.vue', () => ({
   },
 }))
 vi.mock('../components/FlatTrackColumnHeader.vue', () => ({
-  default: { methods: { getResizeHandles: () => [] }, render: () => null },
+  default: {
+    methods: { getResizeHandles: () => [] },
+    render: () => h('div', { class: 'test-column-header' }),
+  },
 }))
 vi.mock('../components/FlatTrackColumnMenu.vue', () => ({ default: { render: () => null } }))
 vi.mock('vue', async (original) => {
@@ -235,6 +244,8 @@ async function mount(withParameters = false) {
   return parameters
 }
 beforeEach(() => {
+  useSettingsDialog().closeSettings()
+  fixture.route = { name: 'library', fullPath: '/songs', params: {}, query: {} }
   folderApi.getRoots.mockReset().mockResolvedValue([{ id: 1, path: 'D:\\Music' }])
   folderApi.selectRoot.mockReset().mockResolvedValue({ canceled: true })
   folderApi.startScan.mockReset().mockResolvedValue({ jobId: 1 })
@@ -302,6 +313,80 @@ beforeEach(() => {
   })
 })
 
+describe('most played magazine', () => {
+  async function mountMostPlayed(count = 6) {
+    fixture.route = {
+      name: 'smart-playlist',
+      fullPath: '/smart-playlists/1',
+      params: { id: '1' },
+      query: {},
+    }
+    fixture.tracks = Array.from({ length: count }, (_, index) => ({
+      ...track(index + 1),
+      playCount: 100 - index,
+    }))
+    vi.spyOn(playlistCatalogClient, 'getSmartPlaylistDetail').mockImplementation(async () => ({
+      playlist: {
+        id: 1,
+        name: 'Most played',
+        rule: { preset: 'mostListened' },
+        viewMode: 'cover',
+        sortOrder: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+      tracks: fixture.tracks,
+    }))
+    await mount()
+  }
+
+  it('shows the first three once, then the remaining ordinary rows; plays the complete queue', async () => {
+    await mountMostPlayed()
+    expect(doc.body.querySelectorAll('.most-played-track')).toHaveLength(3)
+    expect(doc.body.querySelectorAll('.song-row')).toHaveLength(3)
+    expect(doc.body.querySelectorAll('.test-column-header')).toHaveLength(0)
+    expect(doc.body.querySelectorAll('.song-duration')).toHaveLength(0)
+    expect(doc.body.querySelectorAll('.song-play-count-number')).toHaveLength(3)
+    for (let id = 1; id <= 6; id++)
+      expect(doc.body.querySelectorAll(`[data-track-id="${id}"]`)).toHaveLength(1)
+    fire(row(2), 'onDblclick')
+    expect(fixture.play).toHaveBeenCalledWith(fixture.tracks, 2, { shufflePool: fixture.tracks })
+    row(3).focus()
+    key(row(3), 'ArrowDown')
+    await settle()
+    expect(doc.activeElement).toBe(row(4))
+    key(row(4), 'ArrowUp')
+    await settle()
+    expect(doc.activeElement).toBe(row(3))
+    key(row(3), 'Enter')
+    expect(fixture.play).toHaveBeenLastCalledWith(fixture.tracks, 3, {
+      shufflePool: fixture.tracks,
+    })
+  })
+
+  it('keeps selection and context-menu focus restoration on featured tracks', async () => {
+    await mountMostPlayed()
+    fire(row(2), 'onClick')
+    await settle()
+    expect(fixture.select).toHaveBeenCalledWith(2)
+    context(row(2))
+    await settle()
+    expect(find('.test-menu')).toBeTruthy()
+    fire(find('.test-switch'), 'onClick')
+    await settle()
+    expect(doc.body.querySelectorAll('.most-played-track')).toHaveLength(3)
+    fire(find('.test-close-menu'), 'onClick')
+    await settle()
+    expect(doc.activeElement).toBe(row(2))
+  })
+
+  it.each([1, 2, 3])('handles only %i tracks without duplicate rows', async (count) => {
+    await mountMostPlayed(count)
+    expect(doc.body.querySelectorAll('.most-played-track')).toHaveLength(count)
+    expect(doc.body.querySelectorAll('.song-row')).toHaveLength(0)
+  })
+})
+
 describe('LibraryPage initial folder entry', () => {
   it('shows a translated folder action only when no root is configured', async () => {
     expect(zhHans.settings.library.selectFolder).toBe('选择文件夹')
@@ -340,6 +425,50 @@ describe('LibraryPage initial folder entry', () => {
     await settle()
     expect(folderApi.startScan).not.toHaveBeenCalled()
     expect(text(statusChild('button'))).toBe('settings.library.selectFolder')
+  })
+
+  it.each(['leave-and-return', 'unmount'])(
+    'does not scan a late folder selection after %s',
+    async (action) => {
+      fixture.route = reactive({ ...fixture.route })
+      fixture.tracks = []
+      folderApi.getRoots.mockResolvedValue([])
+      let resolveSelection!: (value: unknown) => void
+      folderApi.selectRoot.mockReturnValue(new Promise((resolve) => (resolveSelection = resolve)))
+      await mount()
+      fire(statusChild('button'), 'onClick')
+      expect(folderApi.selectRoot).toHaveBeenCalledOnce()
+      if (action === 'unmount') {
+        unmount?.()
+        unmount = null
+      } else {
+        fixture.route.name = 'albums'
+        fixture.route.name = 'library'
+      }
+      resolveSelection({ canceled: false, root: { id: 8, path: 'D:\\Next' } })
+      await settle()
+      expect(folderApi.startScan).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps the selected root when an older settings-close root read finishes later', async () => {
+    fixture.tracks = []
+    folderApi.getRoots.mockResolvedValue([])
+    folderApi.selectRoot.mockResolvedValue({ canceled: false, root: { id: 8, path: 'D:\\Next' } })
+    await mount()
+    let resolveRoots!: (value: unknown) => void
+    folderApi.getRoots.mockReturnValueOnce(new Promise((resolve) => (resolveRoots = resolve)))
+    useSettingsDialog().openSettings()
+    await settle()
+    useSettingsDialog().closeSettings()
+    await settle()
+    expect(folderApi.getRoots).toHaveBeenCalledTimes(2)
+    fire(statusChild('button'), 'onClick')
+    await settle()
+    expect(folderApi.startScan).toHaveBeenCalledExactlyOnceWith(8)
+    resolveRoots([])
+    await settle()
+    expect(find('.library-status-state').querySelector('button')).toBeNull()
   })
 
   it('shows a retryable selection error', async () => {
@@ -382,6 +511,25 @@ describe('LibraryPage initial folder entry', () => {
     expect(folderApi.selectRoot).toHaveBeenCalledTimes(1)
     expect(folderApi.startScan).toHaveBeenCalledTimes(2)
     expect(folderApi.startScan).toHaveBeenLastCalledWith(8)
+  })
+
+  it('clears a failed-scan retry when settings replace the root', async () => {
+    fixture.tracks = []
+    folderApi.getRoots.mockResolvedValue([])
+    folderApi.selectRoot.mockResolvedValue({ canceled: false, root: { id: 8, path: 'D:\\Next' } })
+    folderApi.startScan.mockRejectedValueOnce(new Error('scan failed'))
+    await mount()
+    fire(statusChild('button'), 'onClick')
+    await settle()
+    expect(text(statusChild('button'))).toBe('settings.library.scanLibrary')
+    folderApi.getRoots.mockResolvedValue([{ id: 9, path: 'D:\\Replacement' }])
+    useSettingsDialog().openSettings()
+    await settle()
+    useSettingsDialog().closeSettings()
+    await settle()
+    expect(find('.library-status-state').querySelector('button')).toBeNull()
+    expect(find('.library-status-state').querySelector('p')).toBeNull()
+    expect(folderApi.startScan).toHaveBeenCalledOnce()
   })
 
   it('does not offer root replacement for an already configured empty library', async () => {
@@ -459,6 +607,25 @@ describe('LibraryPage focus wiring', () => {
     expect(scroll.scrollTop).toBe(190)
     expect(fixture.state.selectedTrackId).toBeNull()
   })
+  it.each(['flat', 'cover'])(
+    'keeps persistent selection separate from the %s menu target',
+    async (mode) => {
+      storage.set('auralis-library-view-mode', mode)
+      await mount()
+      fixture.state.selectedTrackId = 1
+      await settle()
+      context(row(2))
+      await settle()
+      expect(row(1).props['aria-pressed']).toBe(true)
+      expect(row(2).props['aria-pressed']).toBe(false)
+      expect(String(row(2).props.class)).toContain('library-track-context-selected')
+      fire(find('.test-close-menu'), 'onClick')
+      await settle()
+      expect(row(1).props['aria-pressed']).toBe(true)
+      expect(row(2).props['aria-pressed']).toBe(false)
+      expect(String(row(2).props.class)).not.toContain('library-track-context-selected')
+    },
+  )
   it('updates the real cover row focus and plays the full queue on Enter', async () => {
     storage.set('auralis-library-view-mode', 'cover')
     await mount()
@@ -514,13 +681,18 @@ describe('artist index', () => {
   })
 })
 
-describe('LibraryPage standalone parameter entry', () => {
-  it.each(['flat', 'cover'])('removes page search but keeps parameters in %s view', async (view) => {
+describe('LibraryPage artist index parameter entry', () => {
+  it.each(['flat', 'cover'])('places parameters after the last letter in %s view', async (view) => {
     storage.set('auralis-library-view-mode', view)
     fixture.tracks = [track(1)]
     const parameters = (await mount(true))!
     expect(doc.body.querySelector('.library-search-input')).toBeNull()
     const trigger = find('[data-page-parameters-trigger]')
+    const buttons = find('.main-artist-index').querySelectorAll('button')
+    expect(buttons.at(-1)).toBe(trigger)
+    expect(buttons.at(-2)?.text).toBe('#')
+    expect(doc.body.querySelectorAll('[data-page-parameters-trigger]')).toHaveLength(1)
+    expect(doc.body.querySelector('.page-parameter-tools')).toBeNull()
     fire(trigger, 'onClick', { currentTarget: trigger })
     expect(parameters.open.value).toBe(true)
     parameters.close()
@@ -528,8 +700,11 @@ describe('LibraryPage standalone parameter entry', () => {
     expect(doc.activeElement).toBe(trigger)
   })
   it('keeps parameters accessible for an empty library', async () => {
+    fixture.tracks = []
     const parameters = (await mount(true))!
     const trigger = find('[data-page-parameters-trigger]')
+    expect(find('.main-artist-index').querySelectorAll('button').at(-1)).toBe(trigger)
+    expect(doc.body.querySelector('.library-list-scroll')).toBeNull()
     fire(trigger, 'onClick', { currentTarget: trigger })
     expect(parameters.open.value).toBe(true)
   })
@@ -581,5 +756,56 @@ describe('cover column measurements', () => {
     await settle()
     expect(fixture.measure).toHaveBeenCalled()
     expect(scroll.scrollTop).toBe(900)
+  })
+
+  it.each(['user-scroll', 'leave-and-return', 'unmount'])(
+    'does not restore a cover anchor after %s during measurement',
+    async (action) => {
+      fixture.route = reactive({ ...fixture.route })
+      storage.set('auralis-library-view-mode', 'cover')
+      fixture.tracks = [
+        { ...track(1), album: 'First' },
+        { ...track(2), album: 'Second' },
+      ]
+      await mount()
+      measureColumn(0, 610)
+      await settle()
+      const scroll = find('.library-list-scroll')
+      scroll.scrollTop = 800
+      fixture.measure.mockClear()
+      fixture.measure.mockImplementationOnce(() => {
+        // Interrupt after the anchor capture, before its nextTick restoration.
+        if (action === 'user-scroll') {
+          scroll.dispatchEvent(new Event('wheel'))
+          scroll.scrollTop = 1200
+        } else if (action === 'unmount') {
+          unmount?.()
+          unmount = null
+        } else {
+          fixture.route.name = 'albums'
+          fixture.route.name = 'library'
+        }
+      })
+      measureColumn(0, 710)
+      await settle()
+      expect(fixture.measure).toHaveBeenCalled()
+      expect(scroll.scrollTop).toBe(action === 'user-scroll' ? 1200 : 800)
+    },
+  )
+
+  it('cancels a pending container-width frame when the page unmounts', async () => {
+    await mount()
+    const size = fixture.sizes.find(({ target }) =>
+      (target.value as ShellTestElement | null)?.matches('.library-list-scroll'),
+    )!
+    size.width.value = 750
+    await nextTick()
+    expect(frames.size).toBeGreaterThan(0)
+    fixture.measure.mockClear()
+    unmount?.()
+    unmount = null
+    expect(frames.size).toBe(0)
+    await settle()
+    expect(fixture.measure).not.toHaveBeenCalled()
   })
 })

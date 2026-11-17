@@ -65,6 +65,7 @@
 
 ## 曲库
 
+- [显示选项入口对比](library/display-options-entry/index.html)，附[说明](library/display-options-entry/README.md)
 - [最近添加时间范围](library/recent-added-range/index.html)
 - [最近添加时间沉积封面](library/recent-added-time-sediment/index.html)，附[说明](library/recent-added-time-sediment/README.md)
 - [歌曲平面排版](library/song-flat-typography/index.html)
@@ -84,6 +85,7 @@
 
 ## 界面外壳
 
+- [选中态交互对照](shell/selection-states/index.html)，附[说明](shell/selection-states/README.md)
 - [侧栏收起交互](shell/sidebar-collapse/index.html)
 - [侧栏页脚优化草稿](shell/sidebar-footer-optimized/index.html)
 - [侧栏页脚重设计草稿](shell/sidebar-footer-redesign/index.html)

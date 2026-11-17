@@ -40,7 +40,12 @@ function createTrack(id: number): TrackListItem {
 }
 
 // Mount the real component with Vue's renderer, without requiring a browser DOM.
-type TestNode = { props: Record<string, unknown>; children: TestNode[]; text?: string }
+type TestNode = {
+  props: Record<string, unknown>
+  children: TestNode[]
+  parent?: TestNode
+  text?: string
+}
 function node(): TestNode {
   return { props: {}, children: [] }
 }
@@ -48,18 +53,29 @@ const renderer = createRenderer<TestNode, TestNode>({
   createElement: node,
   createText: (text) => ({ ...node(), text }),
   createComment: node,
-  insert: (child, parent) => {
-    parent.children.push(child)
+  insert: (child, parent, anchor) => {
+    if (child.parent) {
+      child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    }
+    child.parent = parent
+    const index = anchor ? parent.children.indexOf(anchor) : -1
+    parent.children.splice(index < 0 ? parent.children.length : index, 0, child)
   },
-  remove: () => undefined,
+  remove: (child) => {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    child.parent = undefined
+  },
   setText: (element, text) => {
     element.text = text
   },
   setElementText: (element, text) => {
     element.text = text
   },
-  parentNode: () => null,
-  nextSibling: () => null,
+  parentNode: (child) => child.parent ?? null,
+  nextSibling: (child) => {
+    const siblings = child.parent?.children
+    return siblings?.[siblings.indexOf(child) + 1] ?? null
+  },
   patchProp: (element, key, _previous, value) => {
     element.props[key] = value
   },

@@ -52,6 +52,7 @@ vi.mock('../composables/useCdRoomScene', () => ({
   useCdRoomScene: () => ({
     pageRef: element(),
     stageRef: element(),
+    discProjection: ref(null),
     trackPanelRef: element(),
     controlsRef: element(),
     surfaceSwitchRef: element(),

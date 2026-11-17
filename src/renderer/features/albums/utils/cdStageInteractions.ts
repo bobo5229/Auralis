@@ -24,6 +24,7 @@ export interface CdStageInteractionCommands {
   setFocused(open: boolean): void
   togglePlayback(): boolean
   render(): void
+  poseChanged?(node: DiscNode): void
 }
 
 interface StagePointer {
@@ -95,6 +96,7 @@ export function createCdStageInteractions(
       interaction(node).cancelTiltAnimation = undefined
       state.x = state.y = 0
       node.hoverPlane.style.transform = neutralTilt
+      commands.poseChanged?.(node)
       return
     }
     // Retarget the running follower instead of restarting a transition on every move.
@@ -111,6 +113,7 @@ export function createCdStageInteractions(
         interaction(node).cancelTiltAnimation = undefined
       }
       node.hoverPlane.style.transform = `perspective(1100px) rotateX(${state.x}deg) rotateY(${state.y}deg)`
+      commands.poseChanged?.(node)
       return !settled
     })
   }
@@ -512,6 +515,7 @@ export function createCdStageInteractions(
       state.cancelTiltAnimation = undefined
       state.tilt = { x: 0, y: 0, targetX: 0, targetY: 0 }
       node.hoverPlane.style.transform = neutralTilt
+      commands.poseChanged?.(node)
     }
   }
 
@@ -553,6 +557,10 @@ export function createCdStageInteractions(
     clearPointer,
     releaseNode,
     getFocusRotation: (): Readonly<{ x: number; y: number }> => ({ ...focusRotation }),
+    getHoverTilt: (node: DiscNode): Readonly<{ x: number; y: number }> => {
+      const { x, y } = interaction(node).tilt
+      return { x, y }
+    },
     isRotating: (): boolean => rotationPointer !== null,
     dispose(): void {
       clearKeyboardNavigation()

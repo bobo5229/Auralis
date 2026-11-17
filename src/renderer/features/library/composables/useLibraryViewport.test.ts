@@ -6,6 +6,7 @@ import { getAlbumGroupEstimatedHeight } from '../constants/libraryLayoutMetrics'
 import { getAlbumCoverDiscHeadingCount } from '../utils/albumCoverDiscHeadings'
 import { createLibraryCatalogViewIndex } from '../utils/libraryCatalogViewIndex'
 import { useLibraryViewport } from './useLibraryViewport'
+import { resolveMostPlayedLayout } from '../utils/mostPlayedLayout'
 
 function createTrack(id: number, patch: Partial<TrackListItem> = {}): TrackListItem {
   return {
@@ -60,6 +61,7 @@ function createViewport(options?: {
   virtualAlbumGroups?: Array<{ index: number; end: number }>
   flatRowHeight?: number
   groupByAlbum?: boolean
+  featured?: boolean
 }) {
   const sourceTracks = options?.tracks ?? [createTrack(1), createTrack(2), createTrack(3)]
   const tracks = ref(sourceTracks)
@@ -111,12 +113,38 @@ function createViewport(options?: {
     selectedTrackId: () => 1,
     isDisposed: () => false,
     flatRowHeight,
+    flatHeaderHeight: options?.featured ? ref(0) : undefined,
+    flatPrefix: options?.featured
+      ? computed(() => resolveMostPlayedLayout(900, tracks.value.length))
+      : undefined,
   })
 
   return { viewport, tracks, scrollElement, scrollRef, flatRowHeight, isCoverView }
 }
 
 describe('useLibraryViewport', () => {
+  it('positions featured tracks and remaining rows using the magazine geometry', () => {
+    installImmediateFrames()
+    const source = Array.from({ length: 30 }, (_, i) => createTrack(i + 1))
+    const { viewport, scrollElement } = createViewport({
+      tracks: source,
+      featured: true,
+      scrollTop: 0,
+    })
+    viewport.scrollRenderedTrackToTop(1)
+    expect(scrollElement.scrollTop).toBe(20)
+    viewport.scrollRenderedTrackToTop(3)
+    expect(scrollElement.scrollTop).toBe(200)
+    viewport.scrollRenderedTrackToTop(4)
+    expect(scrollElement.scrollTop).toBe(380)
+    scrollElement.scrollTop = 508
+    const saved = viewport.captureNavigationViewport()!
+    expect(saved.anchorTrackIds[0]).toBe(6)
+    scrollElement.scrollTop = 0
+    viewport.restoreNavigationViewport(saved, viewport.captureNavigationIntent(), () => true)
+    expect(scrollElement.scrollTop).toBe(508)
+    viewport.dispose()
+  })
   beforeEach(() => {
     installImmediateFrames()
   })
