@@ -7,17 +7,20 @@ export type PlaybackRequestPhase = 'planning' | 'loading' | 'resuming'
 export function createPlaybackRequestLifecycle() {
   const gate = createPlaybackRequestGate()
   const phase = shallowRef<PlaybackRequestPhase | null>(null)
+  let onStartError: (() => void) | undefined
 
   function invalidate(): void {
     gate.invalidate()
+    onStartError = undefined
     phase.value = null
   }
 
   return {
     pending: computed(() => phase.value !== null),
     phase: computed(() => phase.value),
-    begin(nextPhase: PlaybackRequestPhase): PlaybackRequestToken {
+    begin(nextPhase: PlaybackRequestPhase, reportStartError?: () => void): PlaybackRequestToken {
       const token = gate.begin()
+      onStartError = reportStartError
       phase.value = nextPhase
       return token
     },
@@ -28,7 +31,15 @@ export function createPlaybackRequestLifecycle() {
       return true
     },
     finish(token: PlaybackRequestToken): void {
-      if (gate.finish(token)) phase.value = null
+      if (gate.finish(token)) {
+        onStartError = undefined
+        phase.value = null
+      }
+    },
+    notifyStartError(): void {
+      const notify = onStartError
+      onStartError = undefined
+      notify?.()
     },
     invalidate,
     invalidatePlanning(): void {

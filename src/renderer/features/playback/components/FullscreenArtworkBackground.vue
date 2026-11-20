@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import FluidArtworkBackground from './FluidArtworkBackground.vue'
-import { useFullscreenArtworkBackground } from '../composables/useFullscreenArtworkBackground'
+import FluidArtworkBackground from '@renderer/shared/artwork/background/FluidArtworkBackground.vue'
+import { useArtworkBackground } from '@renderer/shared/artwork/background/useArtworkBackground'
 
 const props = defineProps<{
   target: HTMLElement | null
@@ -11,7 +11,7 @@ const props = defineProps<{
   deferInitialization?: boolean
 }>()
 const surface = ref<HTMLElement | null>(null)
-const background = useFullscreenArtworkBackground(props)
+const background = useArtworkBackground(props)
 </script>
 
 <template>

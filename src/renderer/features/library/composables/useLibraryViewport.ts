@@ -14,6 +14,7 @@ import {
 
 const SCROLL_POSITION_RATIO = 0.33
 const COVER_TOP_INSET = LIBRARY_LAYOUT_METRICS.coverContentTopInset
+type FlatPrefix = { height: number; items: readonly { top: number; height: number }[] }
 
 export interface LibraryViewportCapture {
   restore: LibraryViewportRestore
@@ -44,9 +45,7 @@ export function useLibraryViewport(options: {
   isDisposed: () => boolean
   flatRowHeight?: { readonly value: number }
   flatHeaderHeight?: { readonly value: number }
-  flatPrefix?: {
-    readonly value: { height: number; items: readonly { top: number; height: number }[] }
-  }
+  flatPrefix?: { readonly value: FlatPrefix }
   onViewSwitchComplete?: (targetTrackId: number) => void
 }) {
   const firstVisibleTrackIndex = ref(0)
@@ -74,8 +73,11 @@ export function useLibraryViewport(options: {
     return options.flatHeaderHeight?.value ?? LIBRARY_LAYOUT_METRICS.flatHeaderHeight
   }
 
-  function flatGeometry(index: number, rowHeight = currentFlatRowHeight()) {
-    const prefix = options.flatPrefix?.value
+  function flatGeometry(
+    index: number,
+    rowHeight = currentFlatRowHeight(),
+    prefix = options.flatPrefix?.value,
+  ) {
     return (
       prefix?.items[index] ?? {
         top:
@@ -88,8 +90,11 @@ export function useLibraryViewport(options: {
     )
   }
 
-  function flatVisibleIndex(scrollTop: number, rowHeight = currentFlatRowHeight()): number {
-    const prefix = options.flatPrefix?.value
+  function flatVisibleIndex(
+    scrollTop: number,
+    rowHeight = currentFlatRowHeight(),
+    prefix = options.flatPrefix?.value,
+  ): number {
     if (prefix?.items.length && scrollTop < prefix.height) {
       const visible = prefix.items.findIndex((item) => item.top + item.height > scrollTop)
       return visible < 0 ? prefix.items.length - 1 : visible
@@ -386,9 +391,10 @@ export function useLibraryViewport(options: {
     return true
   }
 
-  async function preserveFlatScrollAnchorForRowHeight(
+  async function preserveFlatScrollAnchor(
     previousHeight: number,
     nextHeight: number,
+    previousPrefix = options.flatPrefix?.value,
   ): Promise<void> {
     const container = options.scrollRef.value
     if (
@@ -399,28 +405,24 @@ export function useLibraryViewport(options: {
       !Number.isFinite(nextHeight) ||
       previousHeight <= 0 ||
       nextHeight <= 0 ||
-      previousHeight === nextHeight ||
       options.tracks.value.length === 0
     ) {
       return
     }
 
     const anchorGeneration = userScrollGeneration
-    // Featured covers do not depend on the ordinary list's row height.
-    if (container.scrollTop < (options.flatPrefix?.value.height ?? 0)) return
     let anchor = pendingFlatLayoutAnchor
     if (!anchor || anchor.generation !== anchorGeneration) {
-      const anchorIndex = flatVisibleIndex(container.scrollTop, previousHeight)
+      if (container.scrollTop <= (previousPrefix?.items[0]?.top ?? 0)) return
+      const anchorIndex = flatVisibleIndex(container.scrollTop, previousHeight, previousPrefix)
       const trackId = options.tracks.value[anchorIndex]?.id ?? null
-      const rowOffset =
-        container.scrollTop +
-        currentFlatHeaderHeight() -
-        flatGeometry(anchorIndex, previousHeight).top
+      const geometry = flatGeometry(anchorIndex, previousHeight, previousPrefix)
+      const rowOffset = container.scrollTop + currentFlatHeaderHeight() - geometry.top
       anchor = {
         generation: anchorGeneration,
         index: anchorIndex,
         trackId,
-        fraction: rowOffset / previousHeight,
+        fraction: rowOffset / geometry.height,
       }
     }
     pendingFlatLayoutAnchor = anchor
@@ -443,11 +445,10 @@ export function useLibraryViewport(options: {
       anchor.trackId === null
         ? anchor.index
         : (options.derivedIndex.value.trackIndexById.get(anchor.trackId) ?? anchor.index)
+    const geometry = flatGeometry(targetIndex, nextHeight)
     currentContainer.scrollTop = Math.max(
       0,
-      flatGeometry(targetIndex, nextHeight).top -
-        currentFlatHeaderHeight() +
-        anchor.fraction * nextHeight,
+      geometry.top - currentFlatHeaderHeight() + anchor.fraction * geometry.height,
     )
     pendingFlatLayoutAnchor = null
     scheduleFirstVisibleTrackIndexUpdate()
@@ -618,7 +619,7 @@ export function useLibraryViewport(options: {
     scheduleFirstVisibleTrackIndexUpdate,
     scrollRenderedTrackToRatio,
     scrollRenderedTrackToTop,
-    preserveFlatScrollAnchorForRowHeight,
+    preserveFlatScrollAnchor,
     scrollToTrackById,
     scrollToTrackIndex,
     scrollToPlaybackTrack,

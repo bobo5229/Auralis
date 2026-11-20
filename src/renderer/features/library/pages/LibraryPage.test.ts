@@ -380,6 +380,35 @@ describe('most played magazine', () => {
     expect(doc.activeElement).toBe(row(2))
   })
 
+  it('returns focus to the featured track after clicking its play button', async () => {
+    await mountMostPlayed()
+    const button = row(3).querySelector('.most-played-play')!
+    button.focus()
+    fire(button, 'onClick', { stopPropagation: vi.fn() })
+    expect(fixture.play).toHaveBeenCalledExactlyOnceWith(fixture.tracks, 3, {
+      shufflePool: fixture.tracks,
+    })
+    expect(doc.activeElement).toBe(row(3))
+    key(doc.activeElement!, 'ArrowDown')
+    await settle()
+    expect(doc.activeElement).toBe(row(4))
+  })
+
+  it('keeps the first ordinary track in place when stacking and unstacking the featured tracks', async () => {
+    await mountMostPlayed(30)
+    const scroll = find('.library-list-scroll')
+    const size = fixture.sizes.find(({ target }) => target.value === scroll)!
+    size.width.value = 570
+    await settle()
+    scroll.scrollTop = 332 + 15
+    size.width.value = 550
+    await settle()
+    expect(scroll.scrollTop).toBe(464 + 15)
+    size.width.value = 570
+    await settle()
+    expect(scroll.scrollTop).toBe(332 + 15)
+  })
+
   it.each([1, 2, 3])('handles only %i tracks without duplicate rows', async (count) => {
     await mountMostPlayed(count)
     expect(doc.body.querySelectorAll('.most-played-track')).toHaveLength(count)

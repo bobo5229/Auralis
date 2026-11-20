@@ -34,6 +34,8 @@ export interface PlaybackQueueSession {
 
 export interface PlayTrackFromQueueOptions {
   source?: 'cd'
+  /** Notify the initiating surface only when its current request fails to start. */
+  onStartError?: () => void
   shufflePool?: readonly PlaybackTrack[]
   shuffleCycle?: boolean
   playbackMode?: PlaybackMode
@@ -196,6 +198,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       void commitBoundary(nextTrackId).catch(setPlaybackError)
     },
     onError: (error) => {
+      playbackRequests.notifyStartError()
       seekRequests.invalidate()
       effectivePlayTracker.end()
       listeningProgress?.end()
@@ -398,13 +401,14 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     trackId: number,
     options?: {
       recordHistory?: boolean
+      onStartError?: () => void
       resetShuffleContext?: { shufflePool?: PlaybackTrack[]; shuffleCycle?: boolean }
     },
     requestToken?: PlaybackRequestToken,
   ): Promise<void> {
     const index = queue.findIndex((t) => t.id === trackId)
     if (index === -1) return
-    const pendingToken = requestToken ?? playbackRequests.begin('loading')
+    const pendingToken = requestToken ?? playbackRequests.begin('loading', options?.onStartError)
     if (!playbackRequests.transition(pendingToken, 'loading')) return
     pausedByUser = false
 
@@ -458,6 +462,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       effectivePlayTracker.end()
       audioRuntime.clear()
       setPlaybackError(err)
+      playbackRequests.notifyStartError()
     } finally {
       playbackRequests.finish(pendingToken)
     }
@@ -618,6 +623,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     }
     await playTrackFromResolvedQueue(queue, trackId, {
       recordHistory: !options?.replaceHistory,
+      onStartError: options?.onStartError,
       resetShuffleContext: {
         shufflePool: options?.shufflePool && playbackQueue(options.shufflePool),
         shuffleCycle: options?.shuffleCycle,
@@ -940,6 +946,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   }
 
   function stopMissingCurrentTrack(): void {
+    playbackRequests.notifyStartError()
     seekRequests.invalidate()
     pausedByUser = true
     playbackRequests.invalidate()

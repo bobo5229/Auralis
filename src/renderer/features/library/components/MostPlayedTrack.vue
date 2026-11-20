@@ -23,6 +23,7 @@ const emit = defineEmits<{
   openContextMenu: [trackId: number, event: MouseEvent, openReason: 'pointer' | 'keyboard']
 }>()
 const { t, locale } = useI18n()
+const trackElement = ref<HTMLElement | null>(null)
 const { songText, songValues } = useChineseTextDisplay()
 const { coverArtworkRounded, coverArtworkRadius } = useCoverArtworkCorners()
 const artwork = computed(() => getArtworkUrl(props.track.artworkCacheKey))
@@ -41,6 +42,11 @@ const count = computed(() =>
     { plural: props.track.playCount },
   ),
 )
+
+function playFromButton(): void {
+  trackElement.value?.focus({ preventScroll: true })
+  emit('play', props.track.id)
+}
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
@@ -66,6 +72,7 @@ function onKeyDown(event: KeyboardEvent) {
 
 <template>
   <div
+    ref="trackElement"
     class="most-played-track"
     :class="{
       'most-played-track--lead': rank === 1,
@@ -104,7 +111,7 @@ function onKeyDown(event: KeyboardEvent) {
         type="button"
         tabindex="-1"
         :aria-label="t('player.play')"
-        @click.stop="emit('play', track.id)"
+        @click.stop="playFromButton"
         @dblclick.stop
         @keydown.stop
       >

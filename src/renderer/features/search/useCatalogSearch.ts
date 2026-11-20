@@ -7,10 +7,24 @@ import { normalizeSearchText } from '@renderer/shared/search/normalizeSearchText
 import { createLibrarySearchIndexIncrementally } from '@renderer/features/library/utils/librarySearchIndex'
 import type { LibrarySearchRecord } from '@renderer/features/library/utils/librarySearchScan'
 
+interface CatalogSearchIndex {
+  records: readonly LibrarySearchRecord[]
+  albumRecords: readonly { album: AlbumSummary; keys: readonly string[] }[]
+}
+
+// The catalog replaces its immutable track array when metadata changes.
+const completedIndexes = new WeakMap<readonly TrackListItem[], CatalogSearchIndex>()
+
 export function matchesCatalogRecord(record: LibrarySearchRecord, query: string): boolean {
-  return [record.title, record.artist, record.albumArtist, record.album,
-    ...record.artistParts, ...record.albumArtistParts, ...(record.displayAliases ?? [])]
-    .some((key) => key.includes(query))
+  return [
+    record.title,
+    record.artist,
+    record.albumArtist,
+    record.album,
+    ...record.artistParts,
+    ...record.albumArtistParts,
+    ...(record.displayAliases ?? []),
+  ].some((key) => key.includes(query))
 }
 
 export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: Ref<string>) {
@@ -21,9 +35,6 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
   let generation = 0
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let indexedTracks: TrackListItem[] | null = null
-  let records: readonly LibrarySearchRecord[] = []
-  let albumRecords: { album: AlbumSummary; keys: readonly string[] }[] = []
   const yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
   async function run(): Promise<void> {
@@ -37,50 +48,77 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
     busy.value = !!normalized
     if (!normalized) return
     try {
-      if (indexedTracks !== source) {
-        const nextRecords = await createLibrarySearchIndexIncrementally(source, { isCurrent: current })
-        const nextAlbums: typeof albumRecords = []
+      let index = completedIndexes.get(source)
+      if (!index) {
+        const nextRecords = await createLibrarySearchIndexIncrementally(source, {
+          isCurrent: current,
+        })
+        if (!current()) return
+        const nextAlbums: { album: AlbumSummary; keys: readonly string[] }[] = []
         const catalog = getAlbumCatalogIndex(source)
         for (let i = 0; i < catalog.albums.length; i++) {
-          if (i % 128 === 0) { await yieldTask(); if (!current()) return }
+          if (i % 128 === 0) {
+            await yieldTask()
+            if (!current()) return
+          }
           const album = catalog.albums[i]
-          nextAlbums.push({ album, keys: [
-            ...createDisplaySearchKeys(album.title),
-            ...createDisplaySearchKeys(album.albumArtist, true),
-            ...createDisplaySearchKeys(album.indexArtist, true),
-          ] })
+          nextAlbums.push({
+            album,
+            keys: [
+              ...createDisplaySearchKeys(album.title),
+              ...createDisplaySearchKeys(album.albumArtist, true),
+              ...createDisplaySearchKeys(album.indexArtist, true),
+            ],
+          })
         }
         if (!current()) return
-        records = nextRecords
-        albumRecords = nextAlbums
-        indexedTracks = source
+        index = { records: nextRecords, albumRecords: nextAlbums }
+        completedIndexes.set(source, index)
       }
+      const { records, albumRecords } = index
       const foundSongs: TrackListItem[] = []
       const foundAlbums: AlbumSummary[] = []
       for (let i = 0; i < records.length; i++) {
-        if (i % 512 === 0) { await yieldTask(); if (!current()) return }
+        if (i % 512 === 0) {
+          await yieldTask()
+          if (!current()) return
+        }
         if (matchesCatalogRecord(records[i], normalized)) foundSongs.push(source[i])
       }
       for (let i = 0; i < albumRecords.length; i++) {
-        if (i % 512 === 0) { await yieldTask(); if (!current()) return }
+        if (i % 512 === 0) {
+          await yieldTask()
+          if (!current()) return
+        }
         if (albumRecords[i].keys.some((key) => key.includes(normalized)))
           foundAlbums.push(albumRecords[i].album)
       }
-      if (current()) { songs.value = foundSongs; albums.value = foundAlbums }
+      if (current()) {
+        songs.value = foundSongs
+        albums.value = foundAlbums
+      }
     } catch {
       if (current()) failed.value = true
     } finally {
       if (current()) busy.value = false
     }
   }
-  watch([tracks, query], () => {
+  watch(
+    [tracks, query],
+    () => {
+      generation++
+      clearTimeout(timer)
+      songs.value = []
+      albums.value = []
+      busy.value = !!query.value.trim()
+      timer = setTimeout(() => void run(), 160)
+    },
+    { immediate: true },
+  )
+  onScopeDispose(() => {
+    disposed = true
     generation++
     clearTimeout(timer)
-    songs.value = []
-    albums.value = []
-    busy.value = !!query.value.trim()
-    timer = setTimeout(() => void run(), 160)
-  }, { immediate: true })
-  onScopeDispose(() => { disposed = true; generation++; clearTimeout(timer) })
+  })
   return { songs, albums, busy, failed, retry: run }
 }

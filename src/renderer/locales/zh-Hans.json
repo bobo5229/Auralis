@@ -9,6 +9,7 @@
     "empty": "搜索歌曲、专辑或艺术家",
     "searching": "正在搜索…",
     "failed": "暂时无法搜索曲库，请重试",
+    "playbackFailed": "无法开始播放，请检查音频文件后重试。",
     "noResults": "没有找到匹配结果",
     "viewAll": "查看全部",
     "more": "显示更多（剩余 {count} 项）",

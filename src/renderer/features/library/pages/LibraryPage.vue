@@ -182,8 +182,7 @@ const {
     captureScrollGeneration: () => viewport.captureScrollGeneration(),
     isScrollInputCancelled: (generation) => viewport.isScrollInputCancelled(generation),
     scheduleFirstVisibleTrackIndexUpdate: () => viewport.scheduleFirstVisibleTrackIndexUpdate(),
-    preserveFlatScrollAnchorForRowHeight: (previousHeight, nextHeight) =>
-      viewport.preserveFlatScrollAnchorForRowHeight(previousHeight, nextHeight),
+    preserveFlatScrollAnchor: (...args) => viewport.preserveFlatScrollAnchor(...args),
   },
 })
 

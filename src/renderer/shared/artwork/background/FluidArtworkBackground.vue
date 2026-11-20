@@ -7,11 +7,13 @@ import type {
   BackgroundRender as AmllBackgroundRender,
   MeshGradientRenderer as AmllMeshGradientRenderer,
 } from '@applemusic-like-lyrics/core'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { RgbColor } from '@renderer/shared/color/types'
+import { loadBackgroundArtwork } from './loadBackgroundArtwork'
 import { rendererDiagnostics } from '@renderer/shared/diagnostics/rendererDiagnostics'
 import { createArtworkBackgroundSession } from './artworkBackgroundSession'
 import FluidArtworkBackgroundEffects from './FluidArtworkBackgroundEffects.vue'
-import { createReadinessTrackingMeshRenderer } from '../runtime/fluidBackgroundReadiness'
+import { createReadinessTrackingMeshRenderer } from './fluidBackgroundReadiness'
 
 const props = withDefaults(
   defineProps<{
@@ -23,10 +25,18 @@ const props = withDefaults(
     visible: boolean
     windowVisible?: boolean
     deferInitialization?: boolean
+    fps?: number
+    flowSpeed?: number
+    vignette?: boolean
+    tone?: RgbColor | null
   }>(),
   {
     windowVisible: true,
     deferInitialization: false,
+    vignette: true,
+    tone: null,
+    fps: undefined,
+    flowSpeed: undefined,
   },
 )
 const emit = defineEmits<{
@@ -45,9 +55,10 @@ let reinitializeAfterPending = false
 let cancelInitialization: (() => void) | null = null
 let priming = false
 let primeTimeout: ReturnType<typeof setTimeout> | undefined
-let committedArtworkUrl: string | null | undefined
-let readyArtworkUrl: string | null | undefined
+let committedSourceKey: string | undefined
+let readySourceKey: string | undefined
 let readinessSupported = true
+const sourceKey = computed(() => JSON.stringify([props.artworkUrl, props.tone]))
 
 const FALLBACK_ALBUM =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Crect width='8' height='8' fill='%230e1117'/%3E%3C/svg%3E"
@@ -57,38 +68,27 @@ function cancelPrime(): void {
   primeTimeout = undefined
 }
 
-function loadArtworkImage(source: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image()
-    image.crossOrigin = 'anonymous'
-    image.decoding = 'async'
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('Unable to load artwork image'))
-    image.src = source
-  })
-}
-
 function syncRendererState(): void {
   if (!background) return
   cancelPrime()
 
   background.setStaticMode(reducedMotionQuery?.matches === true)
-  background.setFlowSpeed(props.playing ? 1.6 : 0.6)
-  background.setFPS(props.playing ? 60 : 12)
+  background.setFlowSpeed(props.flowSpeed ?? (props.playing ? 1.6 : 0.6))
+  background.setFPS(props.fps ?? (props.playing ? 60 : 12))
 
   if (
     !contextLost.value &&
     props.enabled &&
     props.windowVisible &&
     props.active &&
-    (!props.deferInitialization || readyArtworkUrl === props.artworkUrl) &&
+    (!props.deferInitialization || readySourceKey === sourceKey.value) &&
     props.visible &&
     document.visibilityState === 'visible'
   ) {
     background.resume()
   } else {
     background.pause()
-    if (committedArtworkUrl === props.artworkUrl && readyArtworkUrl === undefined) primeBackground()
+    if (committedSourceKey === sourceKey.value && readySourceKey === undefined) primeBackground()
   }
 }
 
@@ -114,7 +114,7 @@ function primeBackground(): void {
     if (background === current && priming) {
       cancelPrime()
       current.pause()
-      if (readyArtworkUrl === undefined) emit('unavailable')
+      if (readySourceKey === undefined) emit('unavailable')
     }
   }, 10_000)
 }
@@ -124,11 +124,11 @@ function handleFrame(canvas: HTMLCanvasElement, settled: boolean): void {
     disposed ||
     contextLost.value ||
     background?.getElement() !== canvas ||
-    committedArtworkUrl !== props.artworkUrl
+    committedSourceKey !== sourceKey.value
   )
     return
-  if (settled && readyArtworkUrl !== committedArtworkUrl) {
-    readyArtworkUrl = committedArtworkUrl
+  if (settled && readySourceKey !== committedSourceKey) {
+    readySourceKey = committedSourceKey
   }
   if (priming && settled) {
     cancelPrime()
@@ -139,19 +139,21 @@ function handleFrame(canvas: HTMLCanvasElement, settled: boolean): void {
 async function syncAlbum(): Promise<void> {
   const currentSession = session
   if (!currentSession || !props.enabled || contextLost.value || disposed) return
-  const artworkUrl = props.artworkUrl
-  if (committedArtworkUrl === artworkUrl) return
+  const key = sourceKey.value
+  const source = props.artworkUrl
+  const tone = props.tone
+  if (committedSourceKey === key) return
 
   const token = ++albumRequestToken
   currentSession.cancelPendingAlbum()
   try {
-    const image = await loadArtworkImage(artworkUrl ?? FALLBACK_ALBUM)
+    const image = await loadBackgroundArtwork(source ?? FALLBACK_ALBUM, tone)
     if (token !== albumRequestToken) return
     await currentSession.setAlbum(image)
     if (token === albumRequestToken) {
-      committedArtworkUrl = artworkUrl
+      committedSourceKey = key
       if (!readinessSupported) {
-        readyArtworkUrl = artworkUrl
+        readySourceKey = key
       }
       primeBackground()
     }
@@ -162,14 +164,15 @@ async function syncAlbum(): Promise<void> {
       message: 'Unable to load artwork',
       cause: error,
     })
-    const fallbackImage = await loadArtworkImage(FALLBACK_ALBUM).catch(() => null)
+    const fallbackImage = await loadBackgroundArtwork(FALLBACK_ALBUM, tone).catch(() => null)
+    if (!fallbackImage && token === albumRequestToken) emit('unavailable')
     if (fallbackImage && token === albumRequestToken) {
       try {
         await currentSession.setAlbum(fallbackImage)
         if (token === albumRequestToken) {
-          committedArtworkUrl = artworkUrl
+          committedSourceKey = key
           if (!readinessSupported) {
-            readyArtworkUrl = artworkUrl
+            readySourceKey = key
           }
           primeBackground()
         }
@@ -193,15 +196,15 @@ function handleContextLost(event: Event): void {
   event.preventDefault()
   contextLost.value = true
   cancelPrime()
-  readyArtworkUrl = undefined
+  readySourceKey = undefined
   albumRequestToken += 1
   session?.cancelPendingAlbum()
   background?.pause()
 }
 
 function releaseBackground(): void {
-  committedArtworkUrl = undefined
-  readyArtworkUrl = undefined
+  committedSourceKey = undefined
+  readySourceKey = undefined
   cancelPrime()
   albumRequestToken += 1
   const canvas = background?.getElement()
@@ -335,9 +338,12 @@ function scheduleInitialization(): void {
 }
 
 watch(
-  () => props.artworkUrl,
+  sourceKey,
   () => {
-    readyArtworkUrl = undefined
+    albumRequestToken++
+    session?.cancelPendingAlbum()
+    committedSourceKey = undefined
+    readySourceKey = undefined
     void syncAlbum()
   },
 )
@@ -361,6 +367,8 @@ watch(
     props.target,
     props.windowVisible,
     props.deferInitialization,
+    props.fps,
+    props.flowSpeed,
   ],
   () => syncRendererState(),
   { flush: 'post' },
@@ -393,7 +401,7 @@ onBeforeUnmount(() => {
       :style="{ visibility: visible && !contextLost ? 'visible' : 'hidden' }"
       aria-hidden="true"
     >
-      <FluidArtworkBackgroundEffects />
+      <FluidArtworkBackgroundEffects :vignette="vignette" />
     </div>
   </Teleport>
 </template>

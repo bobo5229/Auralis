@@ -1,6 +1,6 @@
 import { createRenderer, nextTick, reactive } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useFullscreenArtworkBackground } from './useFullscreenArtworkBackground'
+import { useArtworkBackground } from './useArtworkBackground'
 
 const host = createRenderer<object, object>({
   patchProp() {},
@@ -26,10 +26,10 @@ afterEach(() => {
 
 function mount() {
   const state = reactive({ active: true, target: {} as HTMLElement | null })
-  let background!: ReturnType<typeof useFullscreenArtworkBackground>
+  let background!: ReturnType<typeof useArtworkBackground>
   const app = host.createApp({
     setup() {
-      background = useFullscreenArtworkBackground(state)
+      background = useArtworkBackground(state)
       return () => null
     },
   })

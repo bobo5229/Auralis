@@ -1,5 +1,9 @@
+<script setup lang="ts">
+withDefaults(defineProps<{ vignette?: boolean }>(), { vignette: true })
+</script>
+
 <template>
-  <div class="fluid-artwork-background-vignette" />
+  <div v-if="vignette" class="fluid-artwork-background-vignette" />
   <div class="fluid-artwork-background-noise" />
 </template>
 

@@ -30,7 +30,7 @@ interface LibraryVirtualLayoutOptions {
     | 'captureScrollGeneration'
     | 'isScrollInputCancelled'
     | 'scheduleFirstVisibleTrackIndexUpdate'
-    | 'preserveFlatScrollAnchorForRowHeight'
+    | 'preserveFlatScrollAnchor'
   >
 }
 
@@ -245,16 +245,14 @@ export function useLibraryVirtualLayout(options: LibraryVirtualLayoutOptions) {
   }
 
   watch(
-    () => featuredLayout.value.height,
-    () => rowVirtualizer.value.measure(),
-  )
-
-  watch(
-    () => flatColumnLayout.value.rowHeight,
-    (nextHeight, previousHeight) => {
-      if (nextHeight === previousHeight) return
-      if (!options.isPositioningForegroundViewport()) {
-        void viewport.preserveFlatScrollAnchorForRowHeight(previousHeight, nextHeight)
+    [() => flatColumnLayout.value.rowHeight, featuredLayout],
+    ([nextHeight, prefix], [previousHeight, previousPrefix]) => {
+      if (nextHeight === previousHeight && prefix.height === previousPrefix.height) return
+      if (
+        !options.isPositioningForegroundViewport() &&
+        prefix.items.length === previousPrefix.items.length
+      ) {
+        void viewport.preserveFlatScrollAnchor(previousHeight, nextHeight, previousPrefix)
       }
       rowVirtualizer.value.measure()
     },

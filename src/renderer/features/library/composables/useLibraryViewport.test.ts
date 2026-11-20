@@ -101,6 +101,7 @@ function createViewport(options?: {
     () => options?.virtualAlbumGroups ?? [{ index: 0, end: 400 }],
   )
   const flatRowHeight = ref(options?.flatRowHeight ?? LIBRARY_LAYOUT_METRICS.flatRowHeight)
+  const featuredWidth = ref(900)
 
   const viewport = useLibraryViewport({
     scrollRef,
@@ -115,11 +116,11 @@ function createViewport(options?: {
     flatRowHeight,
     flatHeaderHeight: options?.featured ? ref(0) : undefined,
     flatPrefix: options?.featured
-      ? computed(() => resolveMostPlayedLayout(900, tracks.value.length))
+      ? computed(() => resolveMostPlayedLayout(featuredWidth.value, tracks.value.length))
       : undefined,
   })
 
-  return { viewport, tracks, scrollElement, scrollRef, flatRowHeight, isCoverView }
+  return { viewport, tracks, scrollElement, scrollRef, flatRowHeight, featuredWidth, isCoverView }
 }
 
 describe('useLibraryViewport', () => {
@@ -478,7 +479,7 @@ describe('useLibraryViewport', () => {
       flatRowHeight: initialHeight,
     })
 
-    await viewport.preserveFlatScrollAnchorForRowHeight(initialHeight, nextHeight)
+    await viewport.preserveFlatScrollAnchor(initialHeight, nextHeight)
 
     expect(scrollElement.scrollTop).toBe(
       LIBRARY_LAYOUT_METRICS.flatRowsInset + (trackIndex + anchorFraction) * nextHeight,
@@ -489,17 +490,32 @@ describe('useLibraryViewport', () => {
     )
   })
 
+  it('preserves the same row fraction when both featured and ordinary row heights change', async () => {
+    const { viewport, scrollElement, featuredWidth, flatRowHeight, tracks } = createViewport({
+      tracks: Array.from({ length: 20 }, (_, i) => createTrack(i + 1)),
+      featured: true,
+      scrollTop: 380 + 2.5 * 48,
+    })
+    const previousPrefix = resolveMostPlayedLayout(featuredWidth.value, tracks.value.length)
+    featuredWidth.value = 550
+    flatRowHeight.value = 80
+    await viewport.preserveFlatScrollAnchor(48, 80, previousPrefix)
+    expect(scrollElement.scrollTop).toBe(464 + 2.5 * 80)
+    expect(viewport.captureNavigationViewport()?.anchorTrackIds[0]).toBe(6)
+    viewport.dispose()
+  })
+
   it('scales a position inside the first row when row height changes', async () => {
     const { viewport, scrollElement } = createViewport({ scrollTop: 8 })
 
-    await viewport.preserveFlatScrollAnchorForRowHeight(48, 124)
+    await viewport.preserveFlatScrollAnchor(48, 124)
 
     expect(scrollElement.scrollTop).toBe((8 / 48) * 124)
   })
 
   it('does not apply a deferred layout anchor after new user scroll input', async () => {
     const { viewport, scrollElement } = createViewport({ scrollTop: 214 })
-    const adjustment = viewport.preserveFlatScrollAnchorForRowHeight(48, 124)
+    const adjustment = viewport.preserveFlatScrollAnchor(48, 124)
     viewport.onUserScrollInput()
     scrollElement.scrollTop = 96
 
@@ -510,7 +526,7 @@ describe('useLibraryViewport', () => {
 
   it('discards a pending row-height anchor when switching views', async () => {
     const { viewport, scrollElement } = createViewport({ scrollTop: 214 })
-    const adjustment = viewport.preserveFlatScrollAnchorForRowHeight(48, 124)
+    const adjustment = viewport.preserveFlatScrollAnchor(48, 124)
     viewport.beginViewSwitch(2)
     scrollElement.scrollTop = 80
 

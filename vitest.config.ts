@@ -22,6 +22,8 @@ export default defineConfig({
     testTransformMode: {
       web: [
         '**/App.shell.test.ts',
+        '**/FluidArtworkBackground.test.ts',
+        '**/AlbumDetailBackground.test.ts',
         '**/AppSidebar.test.ts',
         '**/PlayerBarProgress.test.ts',
         '**/FlatTrackColumnHeader.test.ts',
@@ -37,6 +39,7 @@ export default defineConfig({
         '**/CdFocusLyrics.test.ts',
         '**/AlbumsPage.test.ts',
         '**/LibraryPage.test.ts',
+        '**/SearchPage.test.ts',
         '**/ThemeAccentSettings.test.ts',
         '**/FullscreenBackgroundControls.test.ts',
         '**/FullscreenLyricsContextMenu.test.ts',

@@ -7,7 +7,7 @@ interface BackgroundState {
 }
 
 /** Coordinate the flow surface; music/queue state stays in usePlayback. */
-export function useFullscreenArtworkBackground(state: BackgroundState) {
+export function useArtworkBackground(state: BackgroundState) {
   const windowVisible = ref(true)
   const documentVisible = ref(!document.hidden)
   const fluidFailed = ref(false)

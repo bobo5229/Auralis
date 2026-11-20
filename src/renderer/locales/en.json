@@ -9,6 +9,7 @@
     "empty": "Search songs, albums, or artists",
     "searching": "Searching…",
     "failed": "Could not search your library. Try again.",
+    "playbackFailed": "Could not start playback. Check the audio file and try again.",
     "noResults": "No matching results",
     "viewAll": "View all",
     "more": "Show more ({count} remaining)",

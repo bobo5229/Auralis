@@ -9,6 +9,7 @@ import { usePlayback } from '@renderer/features/playback/composables/usePlayback
 import { resolveAlbumArtist, resolveAlbumTitle } from '@shared/utils/albumIdentity'
 import { buildAlbumPlaybackQueue } from '@renderer/shared/catalog/albumPlaybackQueue'
 import type { AlbumSummary } from '@shared/types/albumSummary'
+import type { TrackListItem } from '@shared/types/libraryScan'
 import MainPageStatus from '@renderer/shared/components/MainPageStatus.vue'
 import AlbumCard from '@renderer/shared/components/AlbumCard.vue'
 import { useSettingsDialog } from '@renderer/features/settings/composables/useSettingsDialog'
@@ -44,6 +45,7 @@ const scroller = ref<HTMLElement | null>(null)
 const { width: resultWidth, height: resultHeight } = useElementSize(scroller)
 const songGrid = computed(() => searchSongGrid(resultWidth.value, resultHeight.value))
 const actionError = ref(false)
+let playbackFeedbackRevision = 0
 const categories = ['all', 'songs', 'albums'] as const
 const visibleSongs = computed(() =>
   songs.value.slice(
@@ -75,6 +77,8 @@ function onSearchKeydown(event: KeyboardEvent): void {
   session.query = ''
 }
 watch([() => session.query, () => session.category], () => {
+  playbackFeedbackRevision++
+  actionError.value = false
   session.scrollTop = 0
   session.songLimit = 0
   session.albumLimit = 36
@@ -103,31 +107,35 @@ watch([busy, isLoading, resultWidth], async () => {
   }
 })
 onBeforeUnmount(() => {
+  playbackFeedbackRevision++
   if (scroller.value && restored) session.scrollTop = scroller.value.scrollTop
 })
 
-async function playSong(id: number): Promise<void> {
+function startPlayback(
+  queue: readonly TrackListItem[],
+  id: number,
+  shufflePool?: readonly TrackListItem[],
+): void {
   actionError.value = false
-  try {
-    await playback.playTrackFromQueue(songs.value, id)
-  } catch {
-    actionError.value = true
-  }
+  const revision = ++playbackFeedbackRevision
+  void playback.playTrackFromQueue(queue, id, {
+    shufflePool,
+    onStartError: () => {
+      if (revision === playbackFeedbackRevision) actionError.value = true
+    },
+  })
 }
-async function playAlbum(album: AlbumSummary): Promise<void> {
+function playSong(id: number): void {
+  startPlayback(songs.value, id, songs.value)
+}
+function playAlbum(album: AlbumSummary): void {
   const queue = buildAlbumPlaybackQueue(
     tracks.value,
     album.albumArtist,
     album.title,
     playback.state.playbackMode,
   )
-  if (!queue.length) return
-  actionError.value = false
-  try {
-    await playback.playTrackFromQueue(queue, queue[0].id)
-  } catch {
-    actionError.value = true
-  }
+  if (queue.length) startPlayback(queue, queue[0].id)
 }
 function openAlbum(album: Pick<AlbumSummary, 'albumArtist' | 'title'>): void {
   if (scroller.value) session.scrollTop = scroller.value.scrollTop
@@ -189,6 +197,7 @@ function openSongAlbum(id: number): void {
           </button>
         </div>
       </header>
+      <p v-if="actionError" role="alert">{{ t('search.playbackFailed') }}</p>
       <MainPageStatus v-if="isLoading" kind="loading" :title="t('albums.status.loading')" />
       <MainPageStatus
         v-else-if="error"
@@ -225,7 +234,6 @@ function openSongAlbum(id: number): void {
         :title="t('search.noResults')"
       />
       <div v-else ref="scroller" class="search-results">
-        <p v-if="actionError" role="alert">{{ t('library.recentAdded.actionError') }}</p>
         <section
           v-if="session.category !== 'albums' && songs.length"
           :aria-label="t('search.songs')"
