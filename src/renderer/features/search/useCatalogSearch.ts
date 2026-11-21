@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import type { AlbumSummary } from '@shared/types/albumSummary'
-import { getAlbumCatalogIndex } from '@renderer/shared/catalog/albumCatalogIndex'
+import { getAlbumCatalogIndexIncrementally } from '@renderer/shared/catalog/albumCatalogIndex'
 import { createDisplaySearchKeys } from '@renderer/shared/search/displaySearchKeys'
 import { normalizeSearchText } from '@renderer/shared/search/normalizeSearchText'
 import { createLibrarySearchIndexIncrementally } from '@renderer/features/library/utils/librarySearchIndex'
@@ -37,6 +37,43 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
   let timer: ReturnType<typeof setTimeout> | undefined
   const yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
+  const pending = new WeakMap<readonly TrackListItem[], Promise<CatalogSearchIndex | undefined>>()
+
+  async function buildIndex(source: TrackListItem[]): Promise<CatalogSearchIndex | undefined> {
+    const current = () => !disposed && tracks.value === source
+    const records = await createLibrarySearchIndexIncrementally(source, { isCurrent: current })
+    if (!current()) return
+    const catalog = await getAlbumCatalogIndexIncrementally(source, current)
+    if (!catalog || !current()) return
+    const albumRecords: CatalogSearchIndex['albumRecords'][number][] = []
+    for (let i = 0; i < catalog.albums.length; i++) {
+      if (i % 128 === 0) {
+        await yieldTask()
+        if (!current()) return
+      }
+      const album = catalog.albums[i]
+      albumRecords.push({
+        album,
+        keys: [
+          ...createDisplaySearchKeys(album.title),
+          ...createDisplaySearchKeys(album.albumArtist, true),
+          ...createDisplaySearchKeys(album.indexArtist, true),
+        ],
+      })
+    }
+    const index = { records, albumRecords }
+    completedIndexes.set(source, index)
+    return index
+  }
+
+  function indexFor(source: TrackListItem[]) {
+    const cached = completedIndexes.get(source) ?? pending.get(source)
+    if (cached) return cached
+    const task = buildIndex(source).finally(() => pending.delete(source))
+    pending.set(source, task)
+    return task
+  }
+
   async function run(): Promise<void> {
     const revision = ++generation
     const source = tracks.value
@@ -48,33 +85,8 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
     busy.value = !!normalized
     if (!normalized) return
     try {
-      let index = completedIndexes.get(source)
-      if (!index) {
-        const nextRecords = await createLibrarySearchIndexIncrementally(source, {
-          isCurrent: current,
-        })
-        if (!current()) return
-        const nextAlbums: { album: AlbumSummary; keys: readonly string[] }[] = []
-        const catalog = getAlbumCatalogIndex(source)
-        for (let i = 0; i < catalog.albums.length; i++) {
-          if (i % 128 === 0) {
-            await yieldTask()
-            if (!current()) return
-          }
-          const album = catalog.albums[i]
-          nextAlbums.push({
-            album,
-            keys: [
-              ...createDisplaySearchKeys(album.title),
-              ...createDisplaySearchKeys(album.albumArtist, true),
-              ...createDisplaySearchKeys(album.indexArtist, true),
-            ],
-          })
-        }
-        if (!current()) return
-        index = { records: nextRecords, albumRecords: nextAlbums }
-        completedIndexes.set(source, index)
-      }
+      const index = await indexFor(source)
+      if (!index || !current()) return
       const { records, albumRecords } = index
       const foundSongs: TrackListItem[] = []
       const foundAlbums: AlbumSummary[] = []

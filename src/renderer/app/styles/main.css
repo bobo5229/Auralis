@@ -1984,6 +1984,7 @@ input[type='range'].volume-overlay-slider {
 .app-shell.album-navigation-instant > .now-playing-panel,
 .app-shell.album-navigation-instant .album-more-color-clock,
 .app-shell.album-navigation-instant .album-lyrics-color-clock,
+.app-shell.album-navigation-instant .album-detail-background,
 .app-shell.album-navigation-instant .album-hero-content-stage::before,
 .app-shell.album-navigation-instant .album-more-gallery {
   transition: --album-surface-color 0s;
@@ -2059,6 +2060,7 @@ input[type='range'].volume-overlay-slider {
 }
 
 :where([data-reduced-motion='true']) .app-shell:not(.is-cd-albums) > .app-main,
+:where([data-reduced-motion='true']) .app-shell:not(.is-cd-albums) .album-detail-background,
 :where([data-reduced-motion='true']) .app-shell > .app-sidebar,
 :where([data-reduced-motion='true']) .app-shell > .now-playing-panel {
   transition: none;

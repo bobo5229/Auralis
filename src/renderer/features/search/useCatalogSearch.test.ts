@@ -112,7 +112,7 @@ it('cancels pending work when the page scope leaves', async () => {
 
 it('reuses both completed indexes after remount and rebuilds them for a replacement snapshot', async () => {
   const buildSongs = vi.spyOn(librarySearchIndex, 'createLibrarySearchIndexIncrementally')
-  const collectAlbums = vi.spyOn(albumCatalogIndex, 'getAlbumCatalogIndex')
+  const collectAlbums = vi.spyOn(albumCatalogIndex, 'getAlbumCatalogIndexIncrementally')
   const source = [track(1, { album: 'Old album' })]
   const first = setup(source, 'old')
   await settle()
@@ -152,4 +152,27 @@ it('rebuilds a snapshot if the previous page left during indexing', async () => 
   expect(returned.songs.value.map((song) => song.id)).toEqual([1])
   expect(returned.albums.value.map((album) => album.title)).toEqual(['Album'])
   expect(buildSongs).toHaveBeenCalledTimes(2)
+})
+
+it('finishes one cold index when the query changes during construction', async () => {
+  let resume!: () => void
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const build = librarySearchIndex.createLibrarySearchIndexIncrementally
+  const builder = vi
+    .spyOn(librarySearchIndex, 'createLibrarySearchIndexIncrementally')
+    .mockImplementation((tracks, options) => build(tracks, { ...options, yieldToMain: () => gate }))
+  const result = setup([track(1), track(2)], 'Song 1')
+  await vi.advanceTimersByTimeAsync(160)
+  expect(builder).toHaveBeenCalledTimes(1)
+  result.query.value = 'Song 2'
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(160)
+  expect(result.busy.value).toBe(true)
+  expect(result.songs.value).toEqual([])
+  resume()
+  await settle()
+  expect(builder).toHaveBeenCalledTimes(1)
+  expect(result.songs.value.map((song) => song.id)).toEqual([2])
 })

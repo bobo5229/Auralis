@@ -80,7 +80,7 @@ describe('playback resource probe I/O with controlled dependencies', () => {
     const root = resolve('isolated-io-count')
     const filePath = join(root, 'song.wav')
     const service = new PlaybackResourceService({
-      tracks: { getFilePathById: () => filePath, markMissingByFilePaths: () => [] },
+      tracks: { getFilePathById: () => filePath },
       getRootPaths: () => [root],
       files: {
         acquireReadLease: async () => {
@@ -91,7 +91,7 @@ describe('playback resource probe I/O with controlled dependencies', () => {
           io.releases++
         },
       },
-      libraryChanged: () => {},
+      onFileMissing: async () => {},
     })
     const counts = () => ({
       stats: io.stats,

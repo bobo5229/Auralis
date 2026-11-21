@@ -36,7 +36,8 @@ export function albumDetailColors(source: RgbColor) {
   }
   // Preserve bright source colors exactly, including white; retain the dark-surface floor.
   const main = l > 0.9 ? { ...source } : surface(Math.max(0.18, l))
-  const more = surface(mainLightness - 0.02)
+  // Paint the gallery's final color so a moving mesh cannot change text contrast.
+  const more = mix(main, surface(mainLightness - 0.02), 0.36)
   const side = surface(mainLightness - 0.04)
   const accent = surface(Math.min(0.48, mainLightness - 0.18))
   const defaults = {

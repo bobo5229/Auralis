@@ -72,7 +72,7 @@ function track(id: number, album: string): TrackListItem {
 
 const catalog = [track(1, 'Match'), track(2, 'Match'), track(3, 'Outside')]
 let availableTracks = catalog
-const getAudioUrl = vi.fn<PlaybackDependencies['getAudioUrl']>()
+const prepareSource = vi.fn<(id: number) => Promise<{ url: string }>>()
 const getRandomTrack = vi.fn<PlaybackDependencies['getRandomTrack']>()
 const startAudio = vi.fn<(id: number) => Promise<void>>()
 let controller: ReturnType<typeof createPlaybackController>
@@ -99,19 +99,19 @@ const settlePlayback = async () => {
 }
 
 function deferMissingAudio(): () => void {
-  let finish!: (value: null) => void
-  getAudioUrl.mockReturnValueOnce(
-    new Promise((resolve) => {
-      finish = resolve
+  let fail!: (reason: Error) => void
+  prepareSource.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      fail = reject
     }),
   )
-  return () => finish(null)
+  return () => fail(new Error('Audio file is unavailable'))
 }
 
 beforeEach(async () => {
   availableTracks = catalog
   libraryCatalogClient.invalidate()
-  getAudioUrl.mockReset().mockImplementation(async (id) => ({ url: `audio://${id}` }))
+  prepareSource.mockReset().mockImplementation(async (id) => ({ url: `audio://${id}` }))
   getRandomTrack.mockReset().mockResolvedValue(catalog[2])
   vi.stubGlobal('document', doc)
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
@@ -121,7 +121,6 @@ beforeEach(async () => {
     audio.onPlayingChange(true)
   })
   controller = createPlaybackController({
-    getAudioUrl,
     getRandomTrack,
     getAlbumTracks: async () => null,
     getRandomAlbumTracks: async () => null,
@@ -132,6 +131,8 @@ beforeEach(async () => {
     createAudioRuntime(callbacks) {
       audio = callbacks
       return {
+        prepareStart: (id) => prepareSource(id),
+        prepareNext: prepareSource,
         start: startAudio,
         clear: () => {
           playingId = null
@@ -191,7 +192,7 @@ describe('search result playback', () => {
   it.each(['song', 'album'] as const)(
     'shows an unavailable %s and clears the alert on retry',
     async (kind) => {
-      getAudioUrl.mockResolvedValueOnce(null)
+      prepareSource.mockRejectedValueOnce(new Error('Audio file is unavailable'))
       playResult(kind)
       await settlePlayback()
       expect(alert()).toBe('search.playbackFailed')
@@ -232,7 +233,7 @@ describe('search result playback', () => {
     )
     const finish = deferMissingAudio()
     playResult('song')
-    expect(getAudioUrl).toHaveBeenCalledWith(2)
+    expect(prepareSource).toHaveBeenCalledWith(2)
     availableTracks = catalog.filter((song) => song.id !== 2)
     for (const listener of libraryListeners) {
       listener({ reason: 'track-missing', trackIds: [2], filePaths: ['test/2.flac'] })

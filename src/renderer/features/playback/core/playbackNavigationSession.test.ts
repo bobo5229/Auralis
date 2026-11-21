@@ -140,6 +140,66 @@ describe('PlaybackNavigationSession', () => {
     expect(source.getRandomTrack).toHaveBeenCalledWith(1)
   })
 
+  it.each(['natural-ended', 'gapless-prefetch'] as const)(
+    'consumes an inserted member of the active shuffle round on %s',
+    async (trigger) => {
+      let queue = [track(1), track(2), track(3), track(4)]
+      session.resetForTrackSwitch({ shufflePool: queue, shuffleCycle: true })
+      let current = queue[0]
+      const advance = async () => {
+        const state = {
+          queue,
+          currentIndex: queue.indexOf(current),
+          currentTrack: current,
+          currentTrackId: current.id,
+          playbackMode: 'shuffle' as const,
+        }
+        const decision = await session.resolveAdvance(state, dummySource(), trigger, () => 0.3)
+        if (decision.kind !== 'play') throw new Error('Expected a playable track')
+        session.applyPlan(decision.plan, current, queue)
+        current = decision.plan.track
+        queue = decision.plan.queue
+        return current.id
+      }
+      expect(await advance()).toBe(2)
+      queue = session.insertSingleTrack(queue, current.id, queue[2])!.queue
+      expect(await advance()).toBe(3)
+      expect(await advance()).toBe(4)
+    },
+  )
+
+  it('rebases a large batch in request order with a linear number of ID reads', () => {
+    let idReads = 0
+    const tracks = Array.from({ length: 10_000 }, (_, index) => ({
+      ...track(index + 1),
+      get id() {
+        idReads++
+        return index + 1
+      },
+    }))
+    const current = tracks[8499]
+    const entered = tracks[8500]
+    const requests = tracks.slice(9000, 9500).reverse()
+    const insertion = session.insertMultipleTracks(tracks, current.id, requests)!
+    idReads = 0
+    const plan = session.rebaseEnteredPlan(
+      { queue: tracks, track: entered, recordHistory: true, consumeQueued: false },
+      {
+        queue: insertion.queue,
+        currentIndex: insertion.currentIndex,
+        currentTrack: current,
+        currentTrackId: current.id,
+        playbackMode: 'sequential',
+      },
+      false,
+    )
+    expect(idReads).toBeLessThan(10 * (tracks.length + requests.length))
+    const start = plan.queue.indexOf(entered) + 1
+    expect(plan.queue.slice(start, start + requests.length)).toEqual(requests)
+    expect(new Set(plan.queue).size).toBe(tracks.length)
+    expect(plan.queue).toHaveLength(tracks.length)
+  })
+
   it('manages queuedNextTrackId via insertion and consumption', () => {
     const queue = [track(1), track(2)]
     const result = session.insertSingleTrack(queue, 1, track(3))

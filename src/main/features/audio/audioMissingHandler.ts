@@ -4,7 +4,12 @@ import type { TrackRepository } from '@main/repositories/trackRepository'
 import type { LibraryChangedEvent } from '@shared/types/libraryEvents'
 import { isPathUnderAnyRoot } from './audioPathGuard'
 
-/** The protocol callback is shared by app assembly and the real SQLite lock probe. */
+export function isMissingFileError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === 'ENOENT' || code === 'ENOTDIR'
+}
+
+/** Confirm the observation again after gaining write admission. */
 export function createAudioMissingHandler(options: {
   tracks: Pick<TrackRepository, 'getFilePathById' | 'markMissingByFilePaths'>
   getRootPaths(): string[]
@@ -18,8 +23,7 @@ export function createAudioMissingHandler(options: {
       try {
         if (statSync(filePath).isFile()) return
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+        if (!isMissingFileError(error)) throw error
       }
       const trackIds = options.tracks.markMissingByFilePaths([filePath])
       if (trackIds.length)

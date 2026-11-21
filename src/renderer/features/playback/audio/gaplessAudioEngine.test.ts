@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GaplessAudioEngine } from './gaplessAudioEngine'
+import { createPlaybackAudioRuntime } from './playbackAudioRuntime'
 import { audioDecodeBudget, MAX_DECODE_BUDGET_BYTES, readEncodedAudio } from './audioDecodeBudget'
 import type { AudioDecodeProbe } from '@shared/types/audioDecode'
 
@@ -80,6 +81,73 @@ afterEach(() => {
 })
 
 describe('decode admission and lifecycle', () => {
+  it('keeps a foreground decode and suspended-context resume alive when prefetch is cancelled', async () => {
+    const playHtml = vi.fn()
+    const audio = Object.assign(new EventTarget(), {
+      src: '',
+      play: playHtml,
+      pause: vi.fn(),
+      removeAttribute: vi.fn(),
+      load: vi.fn(),
+    })
+    const onPlayingChange = vi.fn()
+    const runtime = createPlaybackAudioRuntime(
+      {
+        onTimeUpdate: vi.fn(),
+        onDurationChange: vi.fn(),
+        onPlayingChange,
+        onEnded: vi.fn(),
+        onError: vi.fn(),
+      },
+      { audio: audio as unknown as HTMLAudioElement },
+    )
+    try {
+      const pendingDecode = deferred<AudioBuffer>()
+      decode.mockReturnValueOnce(pendingDecode.promise)
+      const start = runtime.start(1, 'audio://1', { preferGapless: true, decodeProbe: probe })
+      await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
+      runtime.cancelScheduledNext()
+      expect((fetchAudio.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(false)
+      pendingDecode.resolve(buffer())
+      await start
+      expect(runtime.getSnapshot()).toMatchObject({ kind: 'gapless', trackId: 1, isPlaying: true })
+      expect(sourceStart).toHaveBeenCalledOnce()
+      expect(playHtml).not.toHaveBeenCalled()
+
+      runtime.pause()
+      suspended = true
+      const pendingResume = deferred<void>()
+      resume.mockReturnValueOnce(pendingResume.promise)
+      const playing = runtime.resume()
+      await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce())
+      runtime.cancelScheduledNext()
+      pendingResume.resolve()
+      await playing
+      expect(runtime.getSnapshot()).toMatchObject({ kind: 'gapless', trackId: 1, isPlaying: true })
+      expect(sourceStart).toHaveBeenCalledTimes(2)
+      expect(onPlayingChange.mock.calls).toEqual([[true], [false], [true]])
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('still cancels a pending prefetch and holds its decode reservation until it settles', async () => {
+    expect(await engine.start(1, 'audio://1', 0, probe)).toBe(true)
+    const decoding = deferred<AudioBuffer>()
+    decode.mockReturnValueOnce(decoding.promise)
+    const next = engine.scheduleNext(2, 'audio://2', { decodeProbe: probe })
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledTimes(2))
+    engine.cancelScheduledNext()
+    expect((fetchAudio.mock.calls[1][1] as RequestInit).signal?.aborted).toBe(true)
+    expect(await engine.scheduleNext(3, 'audio://3', { decodeProbe: probe })).toBe(false)
+    expect(decode).toHaveBeenCalledTimes(2)
+    decoding.resolve(buffer())
+    expect(await next).toBe(false)
+    expect(sourceStart).toHaveBeenCalledOnce()
+    expect(engine.getSnapshot().isPlaying).toBe(true)
+    expect(await engine.scheduleNext(3, 'audio://3', { decodeProbe: probe })).toBe(true)
+    expect(sourceStart).toHaveBeenCalledTimes(2)
+  })
   it('drops a predecode that settles after the current source has ended', async () => {
     expect(await engine.start(1, 'audio://1', 0, probe)).toBe(true)
     const pending = deferred<AudioBuffer>()

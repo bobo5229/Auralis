@@ -13,7 +13,12 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
+function setup(
+  kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio',
+  overrides: Partial<
+    Pick<PlaybackDependencies, 'getListeningEpoch' | 'recordListeningProgress' | 'getRandomTrack'>
+  > = {},
+) {
   const tracks: PlaybackTrack[] = [10, 100].map((durationSeconds, index) => ({
     id: index + 1,
     title: `Track ${index + 1}`,
@@ -25,6 +30,7 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
   }))
   let callbacks!: PlaybackAudioCallbacks
   let libraryChanged: Parameters<PlaybackDependencies['onLibraryChanged']>[0] | undefined
+  let prepareShutdown!: () => Promise<void>
   let snapshot: PlaybackAudioSnapshot = {
     kind: 'idle',
     trackId: null,
@@ -51,6 +57,8 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
     }
   }
   const runtime = {
+    prepareStart: async () => 'native' as const,
+    prepareNext: async () => 'native' as const,
     start: vi.fn(async (id: number) => {
       selectBackendTrack(id)
       callbacks.onDurationChange(snapshot.duration)
@@ -73,8 +81,12 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
     dispose: vi.fn(),
   }
   const deps: PlaybackDependencies = {
-    getAudioUrl: async (id) => ({ url: `audio://${id}` }),
+    onPrepareShutdown: (callback) => {
+      prepareShutdown = callback
+      return () => {}
+    },
     getRandomTrack: async () => null,
+    ...overrides,
     getAlbumTracks: async () => null,
     getRandomAlbumTracks: async () => null,
     onLibraryChanged: (listener) => {
@@ -95,6 +107,7 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
   controllers.push(controller)
   return {
     ...controller,
+    prepareShutdown,
     tracks,
     record,
     runtime,
@@ -111,6 +124,10 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
       callbacks.onDurationChange(snapshot.duration)
       setPlaying(true)
     },
+    setPosition: (seconds: number) => {
+      snapshot.currentTime = seconds
+      callbacks.onTimeUpdate(snapshot)
+    },
     reportState: () => {
       callbacks.onTimeUpdate(snapshot)
       callbacks.onPlayingChange(snapshot.isPlaying)
@@ -120,6 +137,66 @@ function setup(kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio') {
 }
 
 describe('playback statistics across controller and tracker', () => {
+  it('continues playing and recording the current song after a shuffle lookup fails', async () => {
+    const recordListeningProgress = vi.fn<
+      NonNullable<PlaybackDependencies['recordListeningProgress']>
+    >(async () => ({ ok: true, epoch: 1 }))
+    const { api, tracks, runtime, record, setPosition } = setup('html-audio', {
+      getRandomTrack: async () => {
+        throw new Error('Catalog lookup failed')
+      },
+      getListeningEpoch: async () => 1,
+      recordListeningProgress,
+    })
+    api.setEffectivePlayThresholdPercent(10)
+    await api.playTrackFromQueue(tracks, 1, { playbackMode: 'shuffle' })
+    await api.playNext()
+    expect(api.state.error).toBe('Catalog lookup failed')
+    expect(api.state.isPlaying).toBe(true)
+    expect(runtime.getSnapshot()).toMatchObject({ trackId: 1, isPlaying: true })
+    expect(api.isPlaybackPending.value).toBe(false)
+
+    setPosition(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    api.pause()
+    expect(record).toHaveBeenCalledOnce()
+    expect(record.mock.calls[0][0].trackId).toBe(1)
+    expect(recordListeningProgress).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackId: 1,
+        samples: [expect.objectContaining({ startSeconds: 0, endSeconds: 1 })],
+      }),
+    )
+  })
+
+  it('waits for both statistics trackers before reporting a failed exit and accepts a retry', async () => {
+    let releaseEpoch!: (epoch: number) => void
+    const epoch = new Promise<number>((resolve) => {
+      releaseEpoch = resolve
+    })
+    const { api, tracks, record, prepareShutdown } = setup('html-audio', {
+      getListeningEpoch: () => epoch,
+      recordListeningProgress: async () => ({ ok: true, epoch: 0 }),
+    })
+    record.mockRejectedValue(new Error('database busy'))
+    await api.playTrackFromQueue([tracks[0]], 1)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(record).toHaveBeenCalledTimes(1)
+    const failed = vi.fn()
+    const closing = prepareShutdown().catch(failed)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(record).toHaveBeenCalledTimes(2)
+    expect(failed).not.toHaveBeenCalled()
+    releaseEpoch(0)
+    await closing
+    expect(failed).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Unable to save final effective play counts' }),
+    )
+    record.mockResolvedValue({ ok: true })
+    await prepareShutdown()
+    expect(record).toHaveBeenCalledTimes(3)
+    expect(new Set(record.mock.calls.map(([payload]) => payload.sessionId)).size).toBe(1)
+  })
   it('counts only the audible intervals when paused and resumed between timer ticks', async () => {
     const { api, tracks, record } = setup()
     await api.playTrackFromQueue([tracks[0]], 1)
@@ -178,6 +255,40 @@ describe('playback statistics across controller and tracker', () => {
       expect(runtime.start).toHaveBeenCalledTimes(1)
     },
   )
+
+  it('keeps both statistics sessions alive when a native boundary is delivered twice', async () => {
+    const recordListeningProgress = vi.fn<
+      NonNullable<PlaybackDependencies['recordListeningProgress']>
+    >(async () => ({ ok: true, epoch: 1 }))
+    const { api, tracks, record, runtime, boundary, setPosition, ended } = setup('mpv', {
+      getListeningEpoch: async () => 1,
+      recordListeningProgress,
+    })
+    api.setEffectivePlayThresholdPercent(100)
+    await api.playTrackFromQueue(tracks, 1, { playbackMode: 'sequential' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(runtime.scheduleNext).toHaveBeenCalledOnce()
+    boundary(2)
+    boundary(2)
+    expect(api.state.currentTrackId).toBe(2)
+    expect(api.state.isPlaying).toBe(true)
+    expect(record.mock.calls.map(([play]) => play.trackId)).toEqual([1])
+
+    setPosition(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    api.pause()
+    expect(recordListeningProgress).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackId: 2,
+        samples: [expect.objectContaining({ startSeconds: 0, endSeconds: 1 })],
+      }),
+    )
+    await api.play()
+    expect(runtime.resume).toHaveBeenCalledOnce()
+    expect(runtime.start).toHaveBeenCalledOnce()
+    ended()
+    expect(record.mock.calls.map(([play]) => play.trackId)).toEqual([1, 2])
+  })
 
   it('starts a new session when replaying HTMLAudio after the queue ends', async () => {
     const { api, tracks, record, runtime, ended } = setup()

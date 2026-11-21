@@ -26,6 +26,7 @@ export default defineConfig({
         '**/AlbumDetailBackground.test.ts',
         '**/AppSidebar.test.ts',
         '**/PlayerBarProgress.test.ts',
+        '**/usePlayback.test.ts',
         '**/FlatTrackColumnHeader.test.ts',
         '**/FacetsDialog.test.ts',
         '**/SongRow.test.ts',

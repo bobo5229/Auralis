@@ -1,11 +1,13 @@
-import type { AudioResource } from '@shared/types/audioDecode'
 import type { PlaybackAudioRuntime } from '../audio/playbackAudioRuntime'
 import type { PlaybackTransitionPlan } from '../core/playbackTransitionPlanner'
 import { getAlbumIdentity } from '../core/playbackAlbumIdentity'
 import type { PlaybackTrack } from '../types'
 
 interface GaplessPlaybackDependencies {
-  audio: Pick<PlaybackAudioRuntime, 'getSnapshot' | 'scheduleNext' | 'cancelScheduledNext'>
+  audio: Pick<
+    PlaybackAudioRuntime,
+    'getSnapshot' | 'prepareNext' | 'scheduleNext' | 'cancelScheduledNext'
+  >
   getPlayback(): {
     currentTrackId: number | null
     currentTrack: PlaybackTrack | null
@@ -17,9 +19,8 @@ interface GaplessPlaybackDependencies {
     softTransition: boolean
     softTransitionDurationSeconds: number
   }
-  resolvePlan(fromTrackId: number): Promise<PlaybackTransitionPlan | null>
+  resolvePlan(fromTrackId: number, isCurrent: () => boolean): Promise<PlaybackTransitionPlan | null>
   filterPlan(plan: PlaybackTransitionPlan): PlaybackTransitionPlan | null
-  resolveAudioUrl(trackId: number): Promise<AudioResource>
 }
 
 export type GaplessBoundaryResult =
@@ -65,19 +66,22 @@ export function createGaplessPlaybackSession(deps: GaplessPlaybackDependencies) 
   }
 
   function endAudioLifetime(): void {
-    cancelPreload()
+    // Clearing or disposing the audio runtime also cancels backend preloading.
+    resetPreparation()
     submitted.clear()
   }
 
-  function isCurrentPrefetch(requestGeneration: number, fromTrackId: number): boolean {
+  function prefetchSource(fromTrackId: number) {
     const playback = deps.getPlayback()
-    return (
-      !disposed &&
-      !playback.paused &&
-      requestGeneration === generation &&
-      playback.currentTrackId === fromTrackId &&
-      deps.audio.getSnapshot().trackId === fromTrackId
+    const snapshot = deps.audio.getSnapshot()
+    if (
+      playback.paused ||
+      playback.currentTrackId !== fromTrackId ||
+      snapshot.trackId !== fromTrackId ||
+      (snapshot.kind !== 'mpv' && snapshot.kind !== 'gapless')
     )
+      return null
+    return snapshot
   }
 
   async function refresh(
@@ -85,6 +89,8 @@ export function createGaplessPlaybackSession(deps: GaplessPlaybackDependencies) 
     previousPlan?: PlaybackTransitionPlan,
   ): Promise<void> {
     if (disposed) return
+    const source = prefetchSource(fromTrackId)
+    if (!source) return
     if (!deps.getSettings().enabled) {
       cancelPreload()
       return
@@ -93,22 +99,24 @@ export function createGaplessPlaybackSession(deps: GaplessPlaybackDependencies) 
       return
 
     cancelPreload()
+    if (!source.isPlaying) return
     const requestGeneration = generation
+    const backend = source.kind
+    const isCurrent = () =>
+      requestGeneration === generation && prefetchSource(fromTrackId)?.kind === backend
     inFlight = { trackId: fromTrackId, generation: requestGeneration }
     try {
-      if (!isCurrentPrefetch(requestGeneration, fromTrackId)) return
-      if (!deps.audio.getSnapshot().isPlaying) return
-      const resolved = previousPlan ?? (await deps.resolvePlan(fromTrackId))
-      const plan = resolved && deps.filterPlan(resolved)
-      if (!plan || !isCurrentPrefetch(requestGeneration, fromTrackId)) return
+      const resolved = previousPlan ?? (await deps.resolvePlan(fromTrackId, isCurrent))
+      if (!resolved || !isCurrent()) return
+      const plan = deps.filterPlan(resolved)
+      if (!plan) return
       preparingPlan = plan
-      const url = await deps.resolveAudioUrl(plan.track.id)
-      if (!isCurrentPrefetch(requestGeneration, fromTrackId)) return
+      const nextSource = await deps.audio.prepareNext(plan.track.id)
+      if (!isCurrent()) return
 
       submitted.set(plan.track.id, { plan, navigationRevision, navigationContextRevision })
       const settings = deps.getSettings()
-      const scheduled = await deps.audio.scheduleNext(plan.track.id, url.url, {
-        decodeProbe: url.decodeProbe,
+      const scheduled = await deps.audio.scheduleNext(plan.track.id, nextSource, {
         trimBoundarySilence:
           settings.skipDigitalSilence &&
           (settings.softTransition ||
@@ -116,13 +124,15 @@ export function createGaplessPlaybackSession(deps: GaplessPlaybackDependencies) 
         softTransition: settings.softTransition,
         softTransitionDurationSeconds: settings.softTransitionDurationSeconds,
       })
-      if (scheduled && isCurrentPrefetch(requestGeneration, fromTrackId))
-        preparedForTrackId = fromTrackId
+      if (scheduled && isCurrent()) preparedForTrackId = fromTrackId
       // A stale ACK must not cancel or finish the successor's preparation.
     } catch {
       // Prefetch failure only disables the seamless hand-off.
     } finally {
-      if (inFlight?.generation === requestGeneration) inFlight = null
+      if (inFlight?.generation === requestGeneration) {
+        inFlight = null
+        if (!isCurrent()) preparingPlan = null
+      }
     }
   }
 
@@ -155,6 +165,7 @@ export function createGaplessPlaybackSession(deps: GaplessPlaybackDependencies) 
       if (resetContext) navigationContextRevision += 1
     },
     getPreparingPlan: () => preparingPlan,
+    isResolvingPlan: () => inFlight !== null && preparingPlan === null,
     visitPlans(visit: (plan: PlaybackTransitionPlan) => void): void {
       const plans = new Set([...submitted.values()].map(({ plan }) => plan))
       if (preparingPlan) plans.add(preparingPlan)

@@ -32,12 +32,13 @@ function frozenTracks(ids = [1, 2, 3]): PlaybackTrack[] {
 
 describe('playbackController unit tests with injected dependencies', () => {
   let deps: PlaybackDependencies
+  const prepareSource = vi.fn(async (id: number) => ({ url: `audio://${id}` }))
   let storageMap: Map<string, string>
 
   beforeEach(() => {
+    prepareSource.mockReset()
     storageMap = new Map()
     deps = {
-      getAudioUrl: vi.fn(async (trackId: number) => ({ url: `audio://${trackId}` })),
       getRandomTrack: vi.fn(async () => null),
       getAlbumTracks: vi.fn(async () => null),
       getRandomAlbumTracks: vi.fn(async () => null),
@@ -54,6 +55,8 @@ describe('playbackController unit tests with injected dependencies', () => {
         error: vi.fn(),
       },
       createAudioRuntime: vi.fn(() => ({
+        prepareStart: (id: number) => prepareSource(id),
+        prepareNext: prepareSource,
         start: vi.fn(async () => undefined),
         resume: vi.fn(async () => undefined),
         pause: vi.fn(),
@@ -297,11 +300,9 @@ describe('playbackController unit tests with injected dependencies', () => {
       callbacks.onTimeUpdate({ currentTime: 12, duration: 180 })
       callbacks.onPlayingChange(true)
       api.setVolume(0.4)
-      api.selectTrack(2)
       api.setPlaybackMode('sequential')
       expect(display.value).toBe('1:12:0.4')
       expect(state.isPlaying).toBe(true)
-      expect(state.selectedTrackId).toBe(2)
       expect(state.playbackMode).toBe('sequential')
       expect(storageMap.get('auralis-volume')).toBe('0.4')
       api.pause()
@@ -355,7 +356,7 @@ describe('playbackController unit tests with injected dependencies', () => {
       )!
       const pending = actions.playTrack(1)
       expect(api.state.currentTrackId).toBe(11)
-      expect(deps.getAudioUrl).not.toHaveBeenCalledWith(1)
+      expect(prepareSource).not.toHaveBeenCalledWith(1)
       if (command === 'pause') api.pause()
       if (command === 'play') await api.play()
       if (command === 'toggle') await api.togglePlayPause()
@@ -380,12 +381,12 @@ describe('playbackController unit tests with injected dependencies', () => {
       if (command === 'seek-ratio') expect(api.state.currentTime).toBe(90)
       const currentId = api.state.currentTrackId
       const queueIds = api.state.queue.map((t) => t.id)
-      const audioCalls = vi.mocked(deps.getAudioUrl).mock.calls.length
+      const audioCalls = prepareSource.mock.calls.length
       resolve([target])
       await pending
       expect(api.state.currentTrackId).toBe(currentId)
       expect(api.state.queue.map((t) => t.id)).toEqual(queueIds)
-      expect(deps.getAudioUrl).toHaveBeenCalledTimes(audioCalls)
+      expect(prepareSource).toHaveBeenCalledTimes(audioCalls)
     } finally {
       scope.stop()
       controller.dispose()
@@ -417,7 +418,7 @@ describe('playbackController unit tests with injected dependencies', () => {
       )!
       const pending = actions.playTrack(1)
       expect(api.state.currentTrackId).toBe(10)
-      expect(deps.getAudioUrl).not.toHaveBeenCalledWith(1)
+      expect(prepareSource).not.toHaveBeenCalledWith(1)
       const callbacks = vi.mocked(deps.createAudioRuntime!).mock.calls[0][0]
       callbacks.onTimeUpdate({ currentTime: 25, duration: 180 })
       callbacks.onPlayingChange(true)
@@ -672,7 +673,8 @@ describe('playbackController unit tests with injected dependencies', () => {
       expect(api.isPlaybackPending.value).toBe(true)
 
       editNavigation(api, edit.action)
-      expect(api.isPlaybackPending.value).toBe(false)
+      // A missing-file notification prunes the queue while selection remains live.
+      expect(api.isPlaybackPending.value).toBe(edit.action === 'missing')
       if (edit.outcome === 'result') resolveNext(tracks[2])
       else rejectNext(new Error('outdated next selection failed'))
       await pending
@@ -697,6 +699,102 @@ describe('playbackController unit tests with injected dependencies', () => {
       controller.dispose()
     })
 
+    it.each(['manual', 'natural'] as const)(
+      'keeps a %s advance when an unrelated file goes missing during lookup',
+      async (trigger) => {
+        const [current, next] = createTracks([1, 2])
+        let select!: (track: PlaybackTrack) => void
+        vi.mocked(deps.getRandomTrack).mockReturnValueOnce(
+          new Promise((resolve) => {
+            select = resolve
+          }),
+        )
+        const controller = createPlaybackController(deps)
+        try {
+          const { api } = controller
+          await api.playTrackFromQueue([current], current.id, { playbackMode: 'shuffle' })
+          const callbacks = vi.mocked(deps.createAudioRuntime).mock.calls[0][0]
+          if (trigger === 'natural') callbacks.onEnded(null)
+          else void api.playNext()
+          vi.mocked(deps.onLibraryChanged).mock.calls[0][0]({
+            reason: 'track-missing',
+            trackIds: [999],
+            filePaths: [],
+          })
+          expect(api.isPlaybackPending.value).toBe(true)
+          select(next)
+          await vi.waitFor(() => expect(api.isPlaybackPending.value).toBe(false))
+          expect(api.state.currentTrackId).toBe(next.id)
+          expect(deps.getRandomTrack).toHaveBeenCalledOnce()
+        } finally {
+          controller.dispose()
+        }
+      },
+    )
+
+    it('prunes a missing album member from a pending selection that returns a valid successor', async () => {
+      const [current, next, missing] = createTracks([1, 2, 3])
+      let select!: (album: { album: string; albumArtist: string; tracks: PlaybackTrack[] }) => void
+      vi.mocked(deps.getAlbumTracks).mockReturnValueOnce(
+        new Promise((resolve) => {
+          select = resolve
+        }),
+      )
+      const controller = createPlaybackController(deps)
+      try {
+        const { api } = controller
+        await api.playTrackFromQueue([current, next, missing], current.id, {
+          playbackMode: 'album-shuffle',
+        })
+        const pending = api.playNext()
+        vi.mocked(deps.onLibraryChanged).mock.calls[0][0]({
+          reason: 'track-missing',
+          trackIds: [missing.id],
+          filePaths: [],
+        })
+        select({ album: 'Album', albumArtist: 'Artist', tracks: [current, next, missing] })
+        await pending
+        expect(api.state.currentTrackId).toBe(next.id)
+        expect(api.state.queue.map((track) => track.id)).toEqual([current.id, next.id])
+        expect(deps.getAlbumTracks).toHaveBeenCalledOnce()
+      } finally {
+        controller.dispose()
+      }
+    })
+
+    it.each(['available', 'still-missing'] as const)(
+      'reselects after the natural successor disappears and the new result is %s',
+      async (outcome) => {
+        const [current, missing, remaining] = createTracks([1, 2, 3])
+        let select!: (track: PlaybackTrack) => void
+        vi.mocked(deps.getRandomTrack)
+          .mockReturnValueOnce(
+            new Promise((resolve) => {
+              select = resolve
+            }),
+          )
+          .mockResolvedValue(outcome === 'available' ? remaining : missing)
+        const controller = createPlaybackController(deps)
+        try {
+          const { api } = controller
+          await api.playTrackFromQueue([current], current.id, { playbackMode: 'shuffle' })
+          vi.mocked(deps.createAudioRuntime).mock.calls[0][0].onEnded(null)
+          vi.mocked(deps.onLibraryChanged).mock.calls[0][0]({
+            reason: 'track-missing',
+            trackIds: [missing.id],
+            filePaths: [],
+          })
+          select(missing)
+          await vi.waitFor(() => expect(api.isPlaybackPending.value).toBe(false))
+          expect(api.state.currentTrackId).toBe(outcome === 'available' ? remaining.id : current.id)
+          expect(deps.getRandomTrack).toHaveBeenCalledTimes(2)
+          expect(prepareSource).not.toHaveBeenCalledWith(missing.id)
+        } finally {
+          controller.dispose()
+        }
+      },
+    )
+
     it.each(['result', 'error'] as const)(
       'does not let a cancelled next %s unlock a newer audio load',
       async (outcome) => {
@@ -715,7 +813,7 @@ describe('playbackController unit tests with injected dependencies', () => {
         await api.playTrackFromQueue(tracks, 1, { playbackMode: 'shuffle' })
         const old = api.playNext()
         api.setPlaybackMode('sequential')
-        vi.mocked(deps.getAudioUrl).mockReturnValueOnce(
+        prepareSource.mockReturnValueOnce(
           new Promise((resolve) => {
             resolveUrl = resolve
           }),
@@ -799,7 +897,7 @@ describe('playbackController unit tests with injected dependencies', () => {
       const runtime = vi.mocked(deps.createAudioRuntime!).mock.results[0].value
       const tracks = createTracks([1, 2, 3])
       await api.playTrackFromQueue(tracks, 1)
-      vi.mocked(deps.getAudioUrl).mockReturnValueOnce(
+      prepareSource.mockReturnValueOnce(
         new Promise((resolve) => {
           resolveUrl = resolve
         }),
@@ -811,7 +909,7 @@ describe('playbackController unit tests with injected dependencies', () => {
       expect(api.isPlaybackPending.value).toBe(true)
       resolveUrl({ url: 'audio://2' })
       await pending
-      expect(runtime.start).toHaveBeenLastCalledWith(2, 'audio://2', expect.any(Object))
+      expect(runtime.start).toHaveBeenLastCalledWith(2, { url: 'audio://2' }, expect.any(Object))
       expect(api.state.currentTrackId).toBe(2)
       expect(api.state.queue.map((track) => track.id)).toEqual([1, 2, 4, 3])
       expect(api.state.playbackMode).toBe('repeat-all')
@@ -896,7 +994,7 @@ describe('playbackController unit tests with injected dependencies', () => {
           let finish!: () => void
           let pending: Promise<void>
           if (edit.phase === 'url') {
-            vi.mocked(deps.getAudioUrl).mockReturnValueOnce(
+            prepareSource.mockReturnValueOnce(
               new Promise((resolve) => {
                 finish = () => resolve({ url: 'audio://1' })
               }),
@@ -944,7 +1042,7 @@ describe('playbackController unit tests with injected dependencies', () => {
           expect(runtime.start).toHaveBeenCalledTimes(1)
           expect(runtime.scheduleNext).toHaveBeenLastCalledWith(
             edit.nextId,
-            `audio://${edit.nextId}`,
+            { url: `audio://${edit.nextId}` },
             expect.any(Object),
           )
           await vi.advanceTimersByTimeAsync(6_000)
@@ -1138,7 +1236,7 @@ describe('playbackController unit tests with injected dependencies', () => {
     await vi.waitFor(() => expect(runtime.scheduleNext).toHaveBeenCalledOnce())
     expect(runtime.scheduleNext).toHaveBeenLastCalledWith(
       2,
-      'audio://2',
+      { url: 'audio://2' },
       expect.objectContaining({ softTransitionDurationSeconds: 6 }),
     )
     const cancellations = runtime.cancelScheduledNext.mock.calls.length
@@ -1156,7 +1254,7 @@ describe('playbackController unit tests with injected dependencies', () => {
     await vi.waitFor(() => expect(runtime.scheduleNext).toHaveBeenCalledOnce())
     expect(runtime.scheduleNext).toHaveBeenLastCalledWith(
       2,
-      'audio://2',
+      { url: 'audio://2' },
       expect.objectContaining({ softTransitionDurationSeconds: 1.5 }),
     )
     controller.dispose()
@@ -1177,11 +1275,8 @@ describe('playbackController unit tests with injected dependencies', () => {
     expect(controller.api.state.volume).toBe(0.4)
   })
 
-  it('supports selecting tracks and setting playback modes', () => {
+  it('supports setting playback modes', () => {
     const controller = createPlaybackController(deps)
-    controller.api.selectTrack(42)
-    expect(controller.api.state.selectedTrackId).toBe(42)
-
     controller.api.setPlaybackMode('shuffle')
     expect(controller.api.state.playbackMode).toBe('shuffle')
   })
@@ -1373,7 +1468,7 @@ describe('playbackController unit tests with injected dependencies', () => {
 
   it('provides clearError action to clear error state without external direct mutation', async () => {
     const controller = createPlaybackController(deps)
-    vi.mocked(deps.getAudioUrl).mockRejectedValueOnce(new Error('Some test error'))
+    prepareSource.mockRejectedValueOnce(new Error('Some test error'))
     await controller.api.playTrackFromQueue(frozenTracks(), 1)
     expect(controller.api.state.error).toBe('Some test error')
 
@@ -1384,7 +1479,7 @@ describe('playbackController unit tests with injected dependencies', () => {
 
   it('cancels a pending audio URL on pause and allows an explicit play retry', async () => {
     let resolveUrl!: (value: { url: string }) => void
-    vi.mocked(deps.getAudioUrl).mockReturnValueOnce(
+    prepareSource.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveUrl = resolve
       }),
@@ -1411,14 +1506,14 @@ describe('playbackController unit tests with injected dependencies', () => {
     expect(controller.api.state.currentTrackId).toBe(1)
 
     await controller.api.play()
-    expect(runtime.start).toHaveBeenCalledWith(1, 'audio://1', expect.any(Object))
+    expect(runtime.start).toHaveBeenCalledWith(1, { url: 'audio://1' }, expect.any(Object))
     controller.dispose()
   })
 
   it('ignores a cancelled URL failure without unlocking a newer playback request', async () => {
     let rejectOld!: (error: Error) => void
     let resolveNew!: (value: { url: string }) => void
-    vi.mocked(deps.getAudioUrl)
+    prepareSource
       .mockReturnValueOnce(
         new Promise((_resolve, reject) => {
           rejectOld = reject

@@ -57,6 +57,7 @@ let priming = false
 let primeTimeout: ReturnType<typeof setTimeout> | undefined
 let committedSourceKey: string | undefined
 let readySourceKey: string | undefined
+const failedSourceKey = ref<string>()
 let readinessSupported = true
 const sourceKey = computed(() => JSON.stringify([props.artworkUrl, props.tone]))
 
@@ -78,6 +79,7 @@ function syncRendererState(): void {
 
   if (
     !contextLost.value &&
+    failedSourceKey.value === undefined &&
     props.enabled &&
     props.windowVisible &&
     props.active &&
@@ -146,17 +148,13 @@ async function syncAlbum(): Promise<void> {
 
   const token = ++albumRequestToken
   currentSession.cancelPendingAlbum()
-  try {
-    const image = await loadBackgroundArtwork(source ?? FALLBACK_ALBUM, tone)
+  const loadAndCommit = async (url: string): Promise<void> => {
+    const image = await loadBackgroundArtwork(url, tone)
     if (token !== albumRequestToken) return
     await currentSession.setAlbum(image)
-    if (token === albumRequestToken) {
-      committedSourceKey = key
-      if (!readinessSupported) {
-        readySourceKey = key
-      }
-      primeBackground()
-    }
+  }
+  try {
+    await loadAndCommit(source ?? FALLBACK_ALBUM)
   } catch (error) {
     if (token !== albumRequestToken) return
     rendererDiagnostics.warn({
@@ -164,23 +162,21 @@ async function syncAlbum(): Promise<void> {
       message: 'Unable to load artwork',
       cause: error,
     })
-    const fallbackImage = await loadBackgroundArtwork(FALLBACK_ALBUM, tone).catch(() => null)
-    if (!fallbackImage && token === albumRequestToken) emit('unavailable')
-    if (fallbackImage && token === albumRequestToken) {
-      try {
-        await currentSession.setAlbum(fallbackImage)
-        if (token === albumRequestToken) {
-          committedSourceKey = key
-          if (!readinessSupported) {
-            readySourceKey = key
-          }
-          primeBackground()
-        }
-      } catch {
-        if (token === albumRequestToken) emit('unavailable')
+    try {
+      await loadAndCommit(FALLBACK_ALBUM)
+    } catch {
+      if (token === albumRequestToken) {
+        failedSourceKey.value = key
+        syncRendererState()
       }
+      return
     }
   }
+  if (token !== albumRequestToken) return
+  failedSourceKey.value = undefined
+  committedSourceKey = key
+  if (!readinessSupported) readySourceKey = key
+  syncRendererState()
 }
 
 function handleVisibilityChange(): void {
@@ -203,6 +199,7 @@ function handleContextLost(event: Event): void {
 }
 
 function releaseBackground(): void {
+  failedSourceKey.value = undefined
   committedSourceKey = undefined
   readySourceKey = undefined
   cancelPrime()
@@ -337,21 +334,19 @@ function scheduleInitialization(): void {
   }
 }
 
-watch(
-  sourceKey,
-  () => {
-    albumRequestToken++
-    session?.cancelPendingAlbum()
-    committedSourceKey = undefined
-    readySourceKey = undefined
-    void syncAlbum()
-  },
-)
+watch(sourceKey, () => {
+  cancelPrime()
+  albumRequestToken++
+  session?.cancelPendingAlbum()
+  committedSourceKey = undefined
+  readySourceKey = undefined
+  void syncAlbum()
+})
 watch(
   () => [props.enabled, props.windowVisible, props.deferInitialization],
   ([enabled]) => {
     scheduleInitialization()
-    if (enabled && background) void syncAlbum()
+    if (enabled && background && failedSourceKey.value !== sourceKey.value) void syncAlbum()
     else if (!enabled) {
       albumRequestToken++
       session?.cancelPendingAlbum()
@@ -398,7 +393,9 @@ onBeforeUnmount(() => {
       ref="containerRef"
       class="fluid-artwork-background"
       :class="{ 'fluid-artwork-background--parked': target === null }"
-      :style="{ visibility: visible && !contextLost ? 'visible' : 'hidden' }"
+      :style="{
+        visibility: visible && !contextLost && failedSourceKey === undefined ? 'visible' : 'hidden',
+      }"
       aria-hidden="true"
     >
       <FluidArtworkBackgroundEffects :vignette="vignette" />

@@ -48,13 +48,11 @@ function setup() {
   }
   const audio = {
     getSnapshot: () => snapshot,
+    prepareNext: vi.fn(async (id: number): Promise<AudioResource> => ({ url: `audio://${id}` })),
     scheduleNext: vi.fn<PlaybackAudioRuntime['scheduleNext']>(async () => true),
     cancelScheduledNext: vi.fn(),
   }
   const resolvePlan = vi.fn(async () => plan as PlaybackTransitionPlan | null)
-  const resolveAudioUrl = vi.fn(
-    async (id: number): Promise<AudioResource> => ({ url: `audio://${id}` }),
-  )
   const filterPlan = vi.fn((value: PlaybackTransitionPlan): PlaybackTransitionPlan | null => value)
   const session = createGaplessPlaybackSession({
     audio,
@@ -62,7 +60,6 @@ function setup() {
     getSettings: () => settings,
     resolvePlan,
     filterPlan,
-    resolveAudioUrl,
   })
   return {
     session,
@@ -73,12 +70,54 @@ function setup() {
     plan,
     tracks,
     resolvePlan,
-    resolveAudioUrl,
     filterPlan,
   }
 }
 
 describe('gapless playback session', () => {
+  it.each(['html-audio', 'idle'] as const)(
+    'skips planning and source preparation on the %s backend',
+    async (kind) => {
+      const t = setup()
+      t.snapshot.kind = kind
+      await t.session.refresh(1)
+      expect(t.resolvePlan).not.toHaveBeenCalled()
+      expect(t.audio.prepareNext).not.toHaveBeenCalled()
+      expect(t.audio.scheduleNext).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['html-audio', 'gapless'] as const)(
+    'discards a pending native plan when the same track moves to %s',
+    async (kind) => {
+      const t = setup()
+      const pending = deferred<PlaybackTransitionPlan | null>()
+      t.resolvePlan.mockReturnValueOnce(pending.promise)
+      const refresh = t.session.refresh(1)
+      expect(t.resolvePlan).toHaveBeenCalledOnce()
+      t.snapshot.kind = kind
+      pending.resolve(t.plan)
+      await refresh
+      expect(t.audio.prepareNext).not.toHaveBeenCalled()
+      expect(t.audio.scheduleNext).not.toHaveBeenCalled()
+      expect(t.session.getPreparingPlan()).toBeNull()
+    },
+  )
+
+  it('discards a prepared resource if its backend becomes unavailable during lookup', async () => {
+    const t = setup()
+    const resource = deferred<AudioResource>()
+    t.snapshot.kind = 'gapless'
+    t.audio.prepareNext.mockReturnValueOnce(resource.promise)
+    const refresh = t.session.refresh(1)
+    await vi.waitFor(() => expect(t.audio.prepareNext).toHaveBeenCalledOnce())
+    t.snapshot.kind = 'html-audio'
+    resource.resolve({ url: 'audio://2' })
+    await refresh
+    expect(t.audio.scheduleNext).not.toHaveBeenCalled()
+    expect(t.session.getPreparingPlan()).toBeNull()
+  })
+
   it.each([
     { label: 'same album', current: {}, next: {}, trim: true },
     {
@@ -116,7 +155,7 @@ describe('gapless playback session', () => {
         await t.session.refresh(1)
         expect(t.audio.scheduleNext).toHaveBeenLastCalledWith(
           2,
-          'audio://2',
+          { url: 'audio://2' },
           expect.objectContaining({ trimBoundarySilence: trim }),
         )
       } finally {
@@ -132,7 +171,7 @@ describe('gapless playback session', () => {
     await t.session.refresh(1)
     expect(t.audio.scheduleNext).toHaveBeenLastCalledWith(
       2,
-      'audio://2',
+      { url: 'audio://2' },
       expect.objectContaining({
         softTransition: true,
         softTransitionDurationSeconds: 6,
@@ -237,7 +276,7 @@ describe('gapless playback session', () => {
     expect(visit).toHaveBeenCalledExactlyOnceWith(retained)
     await t.session.refresh(1, retained)
     expect(t.resolvePlan).toHaveBeenCalledOnce()
-    expect(t.resolveAudioUrl).toHaveBeenCalledTimes(2)
+    expect(t.audio.prepareNext).toHaveBeenCalledTimes(2)
     t.session.endAudioLifetime()
     t.snapshot.trackId = 2
     expect(t.session.acceptBoundary(2).kind).toBe('ignore')
@@ -259,7 +298,7 @@ describe('gapless playback session', () => {
     const t = setup()
     t.filterPlan.mockReturnValue(null)
     await t.session.refresh(1)
-    expect(t.resolveAudioUrl).not.toHaveBeenCalled()
+    expect(t.audio.prepareNext).not.toHaveBeenCalled()
     expect(t.audio.scheduleNext).not.toHaveBeenCalled()
   })
 
@@ -271,10 +310,11 @@ describe('gapless playback session', () => {
       const url = deferred<AudioResource>()
       const ack = deferred<boolean>()
       if (stage === 'plan') t.resolvePlan.mockReturnValueOnce(plan.promise)
-      if (stage === 'url') t.resolveAudioUrl.mockReturnValueOnce(url.promise)
+      if (stage === 'url') t.audio.prepareNext.mockReturnValueOnce(url.promise)
       if (stage === 'ack') t.audio.scheduleNext.mockReturnValueOnce(ack.promise)
       const pending = t.session.refresh(1)
-      if (stage === 'url') await vi.waitFor(() => expect(t.resolveAudioUrl).toHaveBeenCalledOnce())
+      if (stage === 'url')
+        await vi.waitFor(() => expect(t.audio.prepareNext).toHaveBeenCalledOnce())
       if (stage === 'ack')
         await vi.waitFor(() => expect(t.audio.scheduleNext).toHaveBeenCalledOnce())
       t.session.dispose()

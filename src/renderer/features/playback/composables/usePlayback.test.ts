@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuralisApi } from '@shared/ipc/api'
 import type { PlaybackTrack } from '../types'
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@renderer/shared/focus/useOverlayFocusTrap', () => ({ useOverlayFocusTrap: () => {} }))
+
 type MockGaplessOptions = {
   onCurrentEnded: (nextTrackId: number | null) => void
   onPlaybackStateChange: (isPlaying: boolean) => void
   onTimeUpdate: (snapshot: { currentTime: number; duration: number }) => void
 }
+
+let finishGaplessTrack: (() => void) | undefined
 
 vi.mock('../audio/gaplessAudioEngine', () => ({
   GaplessAudioEngine: class {
@@ -31,6 +36,10 @@ vi.mock('../audio/gaplessAudioEngine', () => ({
     async start(): Promise<boolean> {
       this.active = true
       this.playing = true
+      finishGaplessTrack = () => {
+        this.playing = false
+        this.options.onCurrentEnded(null)
+      }
       this.options.onPlaybackStateChange(true)
       return true
     }
@@ -386,6 +395,7 @@ function track(id: number): PlaybackTrack {
 
 afterEach(() => {
   windowHarness?.dispatch('pagehide')
+  finishGaplessTrack = undefined
   gaplessEnabled = false
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -406,6 +416,49 @@ describe('usePlayback foreground request state', () => {
     expect(second).toBe(first)
     expect(api.playback.getListeningEpoch).toHaveBeenCalledOnce()
     expect(api.archive.getBadgeAchievements).not.toHaveBeenCalled()
+  })
+
+  it('counts buffered HTML playback through a fetch stall and excludes the actual waiting interval', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date', 'performance'] })
+    try {
+      const playback = await loadPlayback()
+      const audio = TestAudio.latest!
+      audio.setPlayImplementation(async () => {
+        audio.readyState = 4
+        audio.duration = 10
+        audio.paused = false
+        audio.dispatch('play')
+      })
+      await playback.playTrackFromQueue([{ ...track(1), durationSeconds: 10 }], 1)
+      audio.dispatch('stalled')
+      for (let second = 1; second <= 5; second++) {
+        audio.currentTime = second
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      const samples = () =>
+        vi
+          .mocked(api.playback.recordListeningProgress)
+          .mock.calls.flatMap(([batch]) => batch.samples)
+      const secondsRecorded = () => samples().reduce((sum, sample) => sum + sample.playedSeconds, 0)
+      expect(secondsRecorded()).toBe(5)
+      expect(api.playback.recordEffectivePlay).not.toHaveBeenCalled()
+
+      audio.readyState = HTMLMediaElement.HAVE_CURRENT_DATA
+      audio.dispatch('waiting')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(secondsRecorded()).toBe(5)
+      expect(api.playback.recordEffectivePlay).not.toHaveBeenCalled()
+      audio.readyState = 4
+      audio.dispatch('playing')
+      audio.currentTime = 6
+      await vi.advanceTimersByTimeAsync(1000)
+      playback.pause()
+      expect(secondsRecorded()).toBe(6)
+      expect(api.playback.recordEffectivePlay).toHaveBeenCalledOnce()
+    } finally {
+      windowHarness.dispatch('pagehide')
+      vi.useRealTimers()
+    }
   })
 
   it('retains the CD queue session when a later view obtains the player', async () => {
@@ -433,6 +486,56 @@ describe('usePlayback foreground request state', () => {
     expect(returnedView.state.currentTime).toBe(35)
   })
 
+  it('keeps the scoped shuffle round and session when picking an upcoming song from the queue', async () => {
+    const playback = await loadPlayback()
+    const { shellTestRenderer, ShellTestElement } =
+      await import('@renderer/testUtils/rendererTestHost')
+    const { default: PlaybackQueuePopover } =
+      await import('@renderer/app/layout/PlaybackQueuePopover.vue')
+    const album = [track(1), track(2), track(3)]
+    vi.mocked(api.playback.getRandomTrack).mockResolvedValue(track(99))
+    await playback.playTrackFromQueue(album, 1, {
+      source: 'cd',
+      playbackMode: 'shuffle',
+      shufflePool: album,
+      shuffleCycle: true,
+    })
+    const session = playback.queueSession.value
+    const root = new ShellTestElement()
+    const popover = shellTestRenderer.createApp(PlaybackQueuePopover)
+    popover.directive('tooltip', {})
+    popover.mount(root)
+    try {
+      Object.assign(root.querySelector('.queue-popover-scroll')!, { scrollTo: vi.fn() })
+      const upcoming = root.querySelectorAll('button.queue-item')
+      expect(upcoming).toHaveLength(2)
+      await (upcoming[0].props.onClick as () => Promise<void>)()
+    } finally {
+      popover.unmount()
+    }
+    expect(playback.state.currentTrackId).toBe(2)
+    expect(playback.queueSession.value).toBe(session)
+    await playback.playNext()
+    expect(playback.state.currentTrackId).toBe(3)
+    await playback.playPrevious()
+    expect(playback.state.currentTrackId).toBe(2)
+    expect(api.playback.getRandomTrack).not.toHaveBeenCalled()
+  })
+
+  it('consumes skipped insertions and keeps later priority songs when picking inside the queue', async () => {
+    const playback = await loadPlayback()
+    const pool = [track(1), track(2)]
+    await playback.playTrackFromQueue(pool, 1, { playbackMode: 'shuffle', shufflePool: pool })
+    playback.insertTracksAfterCurrent([track(7), track(8), track(9)])
+    const { usePlaybackQueue } = await import('./usePlaybackQueue')
+    await usePlaybackQueue().playTrack(8)
+    await playback.playNext()
+    expect(playback.state.currentTrackId).toBe(9)
+    await playback.playNext()
+    expect([1, 2]).toContain(playback.state.currentTrackId)
+    expect(api.playback.getRandomTrack).not.toHaveBeenCalled()
+  })
+
   it('does not invoke playback while there is no current track', async () => {
     const playback = await loadPlayback()
 
@@ -440,6 +543,164 @@ describe('usePlayback foreground request state', () => {
 
     expect(api.playback.getAudioUrl).not.toHaveBeenCalled()
     expect(playback.isPlaybackPending.value).toBe(false)
+  })
+
+  it('can replay after Web Audio finishes the only song in a scoped shuffle', async () => {
+    gaplessEnabled = true
+    const playback = await loadPlayback()
+    const pool = [track(1)]
+    await playback.playTrackFromQueue(pool, 1, { playbackMode: 'shuffle', shufflePool: pool })
+    expect(playback.state.isPlaying).toBe(true)
+    expect(finishGaplessTrack).toBeTypeOf('function')
+    finishGaplessTrack!()
+    await flushPromises()
+
+    expect(playback.state.isPlaying).toBe(false)
+    expect(playback.state.currentTrackId).toBe(1)
+    await playback.togglePlayPause()
+    expect(playback.state.isPlaying).toBe(true)
+    expect(api.playback.getAudioUrl).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts and preloads native tracks by ID without resolving a Web audio resource', async () => {
+    gaplessEnabled = true
+    vi.mocked(api.playback.nativeAvailability).mockResolvedValue({ available: true })
+    vi.mocked(api.playback.getAudioUrl).mockRejectedValue(
+      new Error('Unexpected Web resource lookup'),
+    )
+    vi.mocked(api.playback.nativeCommand).mockImplementation(async (command) => {
+      if (command.action === 'start') {
+        const [receive] = vi.mocked(api.playback.onNativeEvent).mock.calls[0]
+        receive({
+          kind: 'state',
+          session: command.session,
+          trackId: command.trackId,
+          duration: 180,
+          currentTime: 0,
+          isPlaying: true,
+          buffering: false,
+        })
+      }
+      return { accepted: true }
+    })
+    const playback = await loadPlayback()
+    await playback.playTrackFromQueue([track(1), track(2)], 1)
+    await vi.waitFor(() =>
+      expect(api.playback.nativeCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'next', trackId: 2 }),
+      ),
+    )
+    expect(playback.state.isPlaying).toBe(true)
+    expect(playback.state.error).toBeNull()
+    expect(api.playback.getAudioUrl).not.toHaveBeenCalled()
+  })
+
+  it('releases the old Web track once before a replacement URL resolves', async () => {
+    const playback = await loadPlayback()
+    const audio = TestAudio.latest!
+    const unload = vi.spyOn(audio, 'load')
+    const pause = vi.spyOn(audio, 'pause')
+    await playback.playTrackFromQueue([track(1)], 1)
+    expect(unload).not.toHaveBeenCalled()
+    const waiting = deferred<{ url: string }>()
+    vi.mocked(api.playback.getAudioUrl).mockReturnValueOnce(waiting.promise)
+    const older = playback.playTrackFromQueue([track(2)], 2)
+    expect(audio.src).toBe('')
+    expect(audio.paused).toBe(true)
+    expect(pause).toHaveBeenCalledOnce()
+    expect(unload).toHaveBeenCalledOnce()
+    expect(api.playback.releaseReadLease).toHaveBeenCalledOnce()
+    await playback.playTrackFromQueue([track(3)], 3)
+    waiting.resolve({ url: 'audio://2' })
+    await older
+    expect(audio.src).toBe('audio://3')
+    expect(audio.paused).toBe(false)
+    expect(unload).toHaveBeenCalledOnce()
+    expect(pause).toHaveBeenCalledOnce()
+    expect(api.playback.nativeCommand).not.toHaveBeenCalled()
+  })
+
+  it('pauses native playback and cancels its next track once while switching to Web', async () => {
+    gaplessEnabled = true
+    vi.mocked(api.playback.nativeAvailability).mockResolvedValue({ available: true })
+    const playback = await loadPlayback()
+    const queue = [track(1), track(2)]
+    const [receive] = vi.mocked(api.playback.onNativeEvent).mock.calls[0]
+    vi.mocked(api.playback.nativeCommand).mockImplementation(async (command) => {
+      if (command.action === 'start') {
+        receive({
+          session: command.session,
+          kind: 'state',
+          trackId: command.trackId,
+          currentTime: 0,
+          duration: 180,
+          isPlaying: true,
+          buffering: false,
+        })
+      }
+      return { accepted: true }
+    })
+    await playback.playTrackFromQueue(queue, 1, { playbackMode: 'sequential' })
+    await vi.waitFor(() =>
+      expect(api.playback.nativeCommand).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'next', trackId: 2 }),
+      ),
+    )
+
+    playback.setGaplessPlaybackEnabled(false)
+    const operations: string[] = []
+    vi.mocked(api.playback.nativeCommand).mockImplementation(async ({ action }) => {
+      operations.push(action)
+      return { accepted: true }
+    })
+    const resource = deferred<{ url: string }>()
+    vi.mocked(api.playback.getAudioUrl).mockImplementationOnce(() => {
+      operations.push('getAudioUrl')
+      return resource.promise
+    })
+    const switchTrack = playback.playTrackFromQueue(queue, 2, { playbackMode: 'sequential' })
+    expect(operations).toEqual(['pause', 'cancel-next', 'getAudioUrl'])
+    resource.resolve({ url: 'audio://2' })
+    await switchTrack
+    expect(operations).toEqual(['pause', 'cancel-next', 'getAudioUrl', 'stop'])
+    expect(TestAudio.latest!.src).toBe('audio://2')
+    expect(playback.state.isPlaying).toBe(true)
+  })
+
+  it('drops a late fallback decision after a newer native track starts', async () => {
+    gaplessEnabled = true
+    const first = deferred<{ available: boolean }>()
+    vi.mocked(api.playback.nativeAvailability)
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ available: true })
+    const playback = await loadPlayback()
+    const pending = playback.playTrackFromQueue([track(1)], 1)
+    await playback.playTrackFromQueue([track(2)], 2)
+    first.resolve({ available: false })
+    await pending
+    const starts = vi
+      .mocked(api.playback.nativeCommand)
+      .mock.calls.map(([command]) => command)
+      .filter((command) => command.action === 'start')
+    expect(starts.map((command) => command.trackId)).toEqual([2])
+    expect(api.playback.getAudioUrl).not.toHaveBeenCalled()
+    expect(playback.state.error).toBeNull()
+  })
+
+  it('uses the updated backend preference when a Web resource is still resolving', async () => {
+    const resource = deferred<{ url: string }>()
+    vi.mocked(api.playback.getAudioUrl).mockReturnValueOnce(resource.promise)
+    vi.mocked(api.playback.nativeAvailability).mockResolvedValue({ available: true })
+    const playback = await loadPlayback()
+    const pending = playback.playTrackFromQueue([track(1)], 1)
+    playback.setGaplessPlaybackEnabled(true)
+    resource.resolve({ url: 'audio://1' })
+    await pending
+    expect(api.playback.nativeCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'start', trackId: 1 }),
+    )
+    expect(api.playback.getAudioUrl).toHaveBeenCalledOnce()
+    expect(TestAudio.latest?.playCalls).toBe(0)
   })
 
   it('keeps pending for the newer track when an older URL request resolves late', async () => {
@@ -483,6 +744,31 @@ describe('usePlayback foreground request state', () => {
 
     nextUrl.resolve({ url: 'audio://2' })
     await flushPromises()
+  })
+
+  it('keeps HTMLAudio fallback out of prefetch when playback preferences change', async () => {
+    gaplessEnabled = true
+    vi.mocked(api.playback.getRandomTrack).mockResolvedValue(track(2))
+    const playback = await loadPlayback()
+    const { GaplessAudioEngine } = await import('../audio/gaplessAudioEngine')
+    vi.spyOn(GaplessAudioEngine.prototype, 'start').mockResolvedValue(false)
+    await playback.playTrackFromQueue([track(1)], 1, { playbackMode: 'shuffle' })
+    expect(TestAudio.latest?.src).toBe('audio://1')
+    expect(TestAudio.latest?.paused).toBe(false)
+
+    playback.setSkipDigitalSilenceEnabled(true)
+    playback.setSoftTransitionEnabled(true)
+    playback.setSoftTransitionDurationSeconds(3)
+    playback.setGaplessPlaybackEnabled(false)
+    playback.setGaplessPlaybackEnabled(true)
+    await flushPromises()
+    expect(api.playback.getRandomTrack).not.toHaveBeenCalled()
+    expect(api.playback.getAudioUrl).toHaveBeenCalledExactlyOnceWith(1)
+    expect(api.playback.nativeCommand).not.toHaveBeenCalled()
+
+    await playback.playNext()
+    expect(api.playback.getRandomTrack).toHaveBeenCalledExactlyOnceWith(1)
+    expect(TestAudio.latest?.src).toBe('audio://2')
   })
 
   it('clears pending after a successful HTMLAudio start and after a rejection', async () => {

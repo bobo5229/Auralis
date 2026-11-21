@@ -8,6 +8,7 @@ export interface AlbumColorAnchor {
 interface Preference {
   anchors: AlbumColorAnchor[]
   color: RgbColor
+  pendingArtworkKey?: string
 }
 interface Store {
   version: 1
@@ -92,7 +93,7 @@ function matches(stored: AlbumColorAnchor[], ids: Set<string>, currentLength: nu
   // A majority on both sides avoids silently applying a preference to a split or merge.
   return overlap / stored.length > 0.5 && overlap / currentLength > 0.5
 }
-export function getAlbumColorPreference(anchors: AlbumColorAnchor[]): RgbColor | null {
+function findAlbumPreference(anchors: AlbumColorAnchor[]): Preference | null {
   void revision.value
   const data = load()
   if (!data) return null
@@ -103,11 +104,16 @@ export function getAlbumColorPreference(anchors: AlbumColorAnchor[]): RgbColor |
     if (found) return null
     found = entry
   }
+  return found ?? null
+}
+export function getAlbumColorPreference(anchors: AlbumColorAnchor[]): RgbColor | null {
+  const found = findAlbumPreference(anchors)
   return found ? { ...found.color } : null
 }
 export function setAlbumColorPreference(
   anchors: AlbumColorAnchor[],
   color: RgbColor | null,
+  pendingArtworkKey?: string,
 ): boolean {
   if (!anchors.length || !anchors.every(validAnchor) || (color !== null && !validColor(color)))
     return false
@@ -119,7 +125,30 @@ export function setAlbumColorPreference(
     (entry) => !matches(entry.anchors, ids, anchors.length),
   )
   if (color)
-    preferences.push({ anchors: anchors.map((anchor) => ({ ...anchor })), color: { ...color } })
+    preferences.push({
+      anchors: anchors.map((anchor) => ({ ...anchor })),
+      color: { ...color },
+      ...(pendingArtworkKey ? { pendingArtworkKey } : {}),
+    })
   // Do not mutate the cached store before persistence succeeds.
   return save({ ...data, preferences })
+}
+
+/** Resolve a persisted sample only while it still owns this album's preference. */
+export function getPendingAlbumColorSample(anchors: AlbumColorAnchor[], artworkKey: string) {
+  const sample = findAlbumPreference(anchors)
+  if (!sample || sample.pendingArtworkKey !== artworkKey) return null
+  return (automatic?: RgbColor) => {
+    const data = load()
+    if (!data) return false
+    if (!data.preferences.includes(sample)) return true
+    const { r, g, b } = sample.color
+    const isAutomatic = automatic && automatic.r === r && automatic.g === g && automatic.b === b
+    const preferences = isAutomatic
+      ? data.preferences.filter((entry) => entry !== sample)
+      : data.preferences.map((entry) =>
+          entry === sample ? { anchors: sample.anchors, color: sample.color } : entry,
+        )
+    return save({ ...data, preferences })
+  }
 }

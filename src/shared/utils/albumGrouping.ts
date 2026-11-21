@@ -32,10 +32,10 @@ export function compareAlbumTracks(left: TrackListItem, right: TrackListItem): n
   return (left.title ?? '').localeCompare(right.title ?? '') || left.id - right.id
 }
 
-export function groupAlbums(tracks: readonly TrackListItem[]): AlbumSummary[] {
+export function createAlbumGrouping() {
   const groupedAlbums = new Map<string, AlbumSummary & { tracks: TrackListItem[] }>()
 
-  for (const track of tracks) {
+  function append(track: TrackListItem) {
     const albumArtist = resolveAlbumArtist(track)
     const title = resolveAlbumTitle(track)
     const key = albumIdentityKey(albumArtist, title)
@@ -48,7 +48,7 @@ export function groupAlbums(tracks: readonly TrackListItem[]): AlbumSummary[] {
         track.artworkCacheKey || null,
       )
       existing.tracks.push(track)
-      continue
+      return
     }
 
     groupedAlbums.set(key, {
@@ -61,7 +61,13 @@ export function groupAlbums(tracks: readonly TrackListItem[]): AlbumSummary[] {
     })
   }
 
-  return [...groupedAlbums.values()]
+  return { append, values: () => groupedAlbums.values() }
+}
+
+export function groupAlbums(tracks: readonly TrackListItem[]): AlbumSummary[] {
+  const groups = createAlbumGrouping()
+  for (const track of tracks) groups.append(track)
+  return [...groups.values()]
 }
 
 export function albumYearSortKey(value: string | null): number {

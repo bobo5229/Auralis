@@ -29,6 +29,7 @@ import { resolveLibrarySurfaceKind } from '../utils/librarySurface'
 import type { LibraryRouteScope } from '../utils/libraryRouteScope'
 import { usePlayback } from '@renderer/features/playback/composables/usePlayback'
 import { useLibraryFocusSession } from '../composables/useLibraryFocusSession'
+import { useLibraryTrackSelection } from '../composables/useLibraryTrackSelection'
 import { useLibraryInitialFolder } from '../composables/useLibraryInitialFolder'
 import { useLibraryVirtualLayout } from '../composables/useLibraryVirtualLayout'
 import { useLibraryViewport } from '../composables/useLibraryViewport'
@@ -44,6 +45,7 @@ const pageParameters = usePageParameters()
 const hasPageParameters = computed(() => pageParameters?.context.value?.kind === 'songs')
 
 const playback = usePlayback()
+const { selectedTrackId, selectTrack } = useLibraryTrackSelection()
 const route = useRoute()
 const router = useRouter()
 const instanceRouteName = route.name
@@ -227,7 +229,7 @@ const viewport = useLibraryViewport({
   albumGroups,
   virtualAlbumGroups,
   currentTrackId: () => playback.state.currentTrackId,
-  selectedTrackId: () => playback.state.selectedTrackId,
+  selectedTrackId: () => selectedTrackId.value,
   isDisposed: () => isPageUnmounted || hasLeftInstanceRoute,
   flatRowHeight: computed(() => flatColumnLayout.value.rowHeight),
   flatPrefix: featuredLayout,
@@ -251,12 +253,12 @@ const focusSession = useLibraryFocusSession({
   derivedIndex: libraryDerivedIndex,
   scrollRef,
   viewport,
-  selectedTrackId: () => playback.state.selectedTrackId,
+  selectedTrackId: () => selectedTrackId.value,
   currentTrackId: () => playback.state.currentTrackId,
   getAlbumGroupByTrackId,
   isInteractiveTarget,
   isContextMenuOpen: () => contextMenu.value !== null,
-  selectTrack: (trackId) => playback.selectTrack(trackId),
+  selectTrack,
   playTrack: (trackId) => onPlay(trackId),
 })
 const {
@@ -312,11 +314,11 @@ async function restoreNavigationViewport(isRequestCurrent: () => boolean): Promi
 
 function onSelect(trackId: number) {
   keyboardFocusTrackId.value = trackId
-  playback.selectTrack(trackId)
+  selectTrack(trackId)
 }
 
 function onPlay(trackId: number) {
-  keyboardFocusTrackId.value = trackId
+  onSelect(trackId)
   playback.playTrackFromQueue(tracks.value, trackId, {
     shufflePool: isScopedPlaylist.value ? tracks.value : undefined,
   })
@@ -360,8 +362,10 @@ const {
   onTrackActivated: (trackId) => {
     keyboardFocusTrackId.value = trackId
   },
-  playTrackFromQueue: (queue, trackId, playOptions) =>
-    playback.playTrackFromQueue(queue, trackId, playOptions),
+  playTrackFromQueue: (queue, trackId, playOptions) => {
+    selectTrack(trackId)
+    return playback.playTrackFromQueue(queue, trackId, playOptions)
+  },
   insertTrackAfterCurrent: (track) => playback.insertTrackAfterCurrent(track),
   insertTracksAfterCurrent: (albumTracks) => playback.insertTracksAfterCurrent(albumTracks),
   scrollToTrackById,
@@ -678,7 +682,7 @@ onBeforeUnmount(() => {
                       :rank="index + 1"
                       :now-playing="playback.state.currentTrackId === track.id"
                       :is-playing="playback.state.isPlaying"
-                      :selected="playback.state.selectedTrackId === track.id"
+                      :selected="selectedTrackId === track.id"
                       :context-selected="contextSelectedTrackId === track.id"
                       :focused="keyboardFocusTrackId === track.id"
                       @select="onSelect"
@@ -707,7 +711,7 @@ onBeforeUnmount(() => {
                     :index="virtualRow.index"
                     :now-playing="playback.state.currentTrackId === tracks[virtualRow.index].id"
                     :is-playing="playback.state.isPlaying"
-                    :selected="playback.state.selectedTrackId === tracks[virtualRow.index].id"
+                    :selected="selectedTrackId === tracks[virtualRow.index].id"
                     :context-selected="contextSelectedTrackId === tracks[virtualRow.index].id"
                     :focused="keyboardFocusTrackId === tracks[virtualRow.index].id"
                     :artwork-url="getArtworkUrl(tracks[virtualRow.index].artworkCacheKey)"
@@ -750,7 +754,7 @@ onBeforeUnmount(() => {
                       :start-offset="virtualGroup.start + COVER_TOP_INSET"
                       :now-playing-track-id="playback.state.currentTrackId"
                       :is-playing="playback.state.isPlaying"
-                      :selected-track-id="playback.state.selectedTrackId"
+                      :selected-track-id="selectedTrackId"
                       :context-selected-track-id="contextSelectedTrackId"
                       :artwork-context-selected="
                         contextSelectedAlbumKey === albumGroups[virtualGroup.index].key

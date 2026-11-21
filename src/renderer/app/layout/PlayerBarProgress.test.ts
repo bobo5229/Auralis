@@ -62,7 +62,6 @@ beforeEach(() => {
       durationSeconds: 180,
       artworkCacheKey: null,
     },
-    selectedTrackId: 1,
     currentTrackId: 1,
     playbackMode: 'sequential',
     isPlaying: false,

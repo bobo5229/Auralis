@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
-import { setTimeout as delay } from 'node:timers/promises'
 import { expect, it, vi } from 'vitest'
 import { migrateDatabase } from '@main/database/schema'
 import { DatabaseWriteAdmission } from '@main/database/databaseWriteAdmission'
@@ -11,12 +10,13 @@ import { TrackRepository } from '@main/repositories/trackRepository'
 import { LibraryRootRepository } from '@main/repositories/libraryRootRepository'
 import { createAudioProtocolHandler } from './audioProtocol'
 import { createAudioMissingHandler } from './audioMissingHandler'
+import { PlaybackResourceService } from '@main/services/playbackResourceService'
 
 const DatabaseCtor = createRequire(import.meta.url)('better-sqlite3') as new (
   path: string,
 ) => Database.Database
 it.each([false, true])(
-  'queues the assembled protocol missing callback behind a real lock; file returns=%s',
+  'serializes protocol and resource missing observations behind the same database lock; file returns=%s',
   async (returns) => {
     const directory = mkdtempSync(join(tmpdir(), 'auralis-audio-admission-'))
     const path = join(directory, 'library.sqlite')
@@ -31,26 +31,36 @@ it.each([false, true])(
     db.prepare('INSERT INTO tracks(id,file_path,title) VALUES(1,?,?)').run(file, 'Missing')
     const writer = new DatabaseCtor(path)
     const admission = new DatabaseWriteAdmission()
+    const runWrite = vi.spyOn(admission, 'runWrite')
     const changed = vi.fn()
+    const getRootPaths = () => roots.list().map((root) => root.path)
+    const onFileMissing = createAudioMissingHandler({ tracks, getRootPaths, admission, changed })
     const handler = createAudioProtocolHandler({
       getFilePathByTrackId: (id) => tracks.getFilePathById(id),
-      getLibraryRootPaths: () => roots.list().map((root) => root.path),
-      onFileMissing: createAudioMissingHandler({
-        tracks,
-        getRootPaths: () => roots.list().map((root) => root.path),
-        admission,
-        changed,
-      }),
+      getLibraryRootPaths: getRootPaths,
+      onFileMissing,
+    })
+    const resources = new PlaybackResourceService({
+      tracks,
+      getRootPaths,
+      onFileMissing,
+      files: {
+        acquireReadLease: async () => ({ leaseId: 'test', version: 1 }),
+        releaseReadLease: vi.fn(),
+      },
     })
     const lease = await admission.acquireExclusive()
     writer.exec('BEGIN IMMEDIATE')
     let finished = false
-    const request = handler(new Request('auralis-audio://track/1')).then((response) => {
+    const request = Promise.all([
+      handler(new Request('auralis-audio://track/1')),
+      resources.getAudioUrl(1),
+    ]).then((result) => {
       finished = true
-      return response
+      return result
     })
     try {
-      await delay(25)
+      await vi.waitFor(() => expect(runWrite).toHaveBeenCalledTimes(2))
       expect(finished).toBe(false)
       expect(changed).not.toHaveBeenCalled()
       expect(db.prepare('SELECT availability FROM tracks WHERE id=1').pluck().get()).toBe(
@@ -59,7 +69,9 @@ it.each([false, true])(
       if (returns) writeFileSync(file, 'returned file')
       writer.exec('ROLLBACK')
       lease.release()
-      expect((await request).status).toBe(404)
+      const [response, resource] = await request
+      expect(response.status).toBe(404)
+      expect(resource).toBeNull()
       expect(db.prepare('SELECT availability FROM tracks WHERE id=1').pluck().get()).toBe(
         returns ? 'available' : 'missing',
       )

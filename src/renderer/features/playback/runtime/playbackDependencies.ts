@@ -1,6 +1,5 @@
 import type { ListeningProgressBatch } from '@shared/types/listeningEvidence'
 import type { AlbumShuffleContext, PlaybackTrack } from '../types'
-import type { AudioResource } from '@shared/types/audioDecode'
 import type { PlaybackAudioCallbacks, PlaybackAudioRuntime } from '../audio/playbackAudioRuntime'
 import { auralis } from '@renderer/shared/ipc/client'
 import { rendererDiagnostics } from '@renderer/shared/diagnostics/rendererDiagnostics'
@@ -28,7 +27,6 @@ export interface PlaybackDependencies {
     payload: ListeningProgressBatch,
   ) => Promise<{ ok: boolean; epoch: number }>
   getPlaybackTrack?: (trackId: number) => Promise<PlaybackTrack | null>
-  getAudioUrl(trackId: number): Promise<AudioResource | null | undefined>
   getRandomTrack(excludeTrackId?: number): Promise<PlaybackTrack | null | undefined>
   getAlbumTracks(albumKey: {
     albumArtist: string
@@ -48,7 +46,7 @@ export interface PlaybackDependencies {
   }): Promise<{ ok: boolean }>
   storage: PlaybackStorage
   diagnostics: PlaybackDiagnosticsLogger
-  createAudioRuntime?: (callbacks: PlaybackAudioCallbacks) => PlaybackAudioRuntime
+  createAudioRuntime: (callbacks: PlaybackAudioCallbacks) => PlaybackAudioRuntime
 }
 
 export function createBrowserPlaybackDependencies(): PlaybackDependencies {
@@ -79,7 +77,6 @@ export function createBrowserPlaybackDependencies(): PlaybackDependencies {
           cause,
         }),
       ),
-    getAudioUrl: (trackId) => auralis.playback.getAudioUrl(trackId),
     getRandomTrack: (excludeTrackId) =>
       auralis.playback.getRandomTrack(excludeTrackId) as Promise<PlaybackTrack | null | undefined>,
     getAlbumTracks: (albumKey) =>

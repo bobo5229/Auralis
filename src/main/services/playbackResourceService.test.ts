@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { probeAudioDecode } from '@main/features/audio/audioDecodeProbe'
 import { PlaybackResourceService } from './playbackResourceService'
+import { createAudioMissingHandler } from '@main/features/audio/audioMissingHandler'
 import { DatabaseWriteAdmission } from '@main/database/databaseWriteAdmission'
 
 vi.mock('electron', () => ({ protocol: {} }))
@@ -21,7 +22,7 @@ const probe = {
   sampleRate: 48000,
 }
 
-function setup() {
+function setup(admission = new DatabaseWriteAdmission()) {
   const dependencies = {
     tracks: {
       getFilePathById: vi.fn<() => string | null>(() => path),
@@ -34,7 +35,16 @@ function setup() {
     },
     libraryChanged: vi.fn(),
   }
-  return { service: new PlaybackResourceService(dependencies), ...dependencies }
+  const onFileMissing = createAudioMissingHandler({
+    tracks: dependencies.tracks,
+    getRootPaths: dependencies.getRootPaths,
+    admission,
+    changed: dependencies.libraryChanged,
+  })
+  return {
+    service: new PlaybackResourceService({ ...dependencies, onFileMissing }),
+    ...dependencies,
+  }
 }
 
 beforeEach(() => {
@@ -45,18 +55,11 @@ beforeEach(() => {
 
 describe('playback resource resolution', () => {
   it('rechecks the current path after waiting to mark a missing file', async () => {
-    const f = setup()
     const admission = new DatabaseWriteAdmission()
+    const f = setup(admission)
     const lease = await admission.acquireExclusive()
     vi.mocked(stat).mockRejectedValue(Object.assign(new Error('Missing'), { code: 'ENOENT' }))
-    const service = new PlaybackResourceService({
-      tracks: f.tracks,
-      files: f.files,
-      getRootPaths: f.getRootPaths,
-      libraryChanged: f.libraryChanged,
-      writeAdmission: admission,
-    })
-    const result = service.getAudioUrl(1)
+    const result = f.service.getAudioUrl(1)
     await vi.waitFor(() => expect(stat).toHaveBeenCalled())
     f.tracks.getFilePathById.mockReturnValue(join(root, 'replacement.flac'))
     lease.release()

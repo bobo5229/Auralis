@@ -157,10 +157,27 @@ it('rebuilds lost WebGL resources and reloads the current source', async () => {
   expect(fixture.instances[1].setAlbum).toHaveBeenLastCalledWith({ source: 'album-a', tone: null })
 })
 
-it('signals fallback when the image and fallback image both fail', async () => {
-  const { state, unavailable } = await mount()
-  fixture.load.mockRejectedValue(new Error('image unavailable'))
-  state.artworkUrl = 'missing'
+it.each(['reset tone', 'change cover'])('recovers from failed artwork on %s', async (action) => {
+  const { state, renderer, unavailable } = await mount()
+  const error = new Error('image unavailable')
+  fixture.load.mockRejectedValueOnce(error).mockRejectedValueOnce(error)
+  state.tone = { r: 120, g: 20, b: 60 }
   await flush()
-  expect(unavailable).toHaveBeenCalledOnce()
+  const surface = doc.body.querySelector('.fluid-artwork-background')!
+  expect(unavailable).not.toHaveBeenCalled()
+  expect(surface.style.visibility).toBe('hidden')
+  expect(renderer.pause).toHaveBeenCalled()
+  const attempts = fixture.load.mock.calls.length
+  state.windowVisible = false
+  await flush()
+  state.windowVisible = true
+  await flush()
+  expect(fixture.load).toHaveBeenCalledTimes(attempts)
+  renderer.resume.mockClear()
+  if (action === 'reset tone') state.tone = null
+  else state.artworkUrl = 'album-b'
+  await flush()
+  expect(renderer.setAlbum).toHaveBeenLastCalledWith({ source: state.artworkUrl, tone: state.tone })
+  expect(surface.style.visibility).toBe('visible')
+  expect(renderer.resume).toHaveBeenCalled()
 })

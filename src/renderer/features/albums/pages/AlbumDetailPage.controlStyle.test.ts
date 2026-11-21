@@ -47,7 +47,7 @@ vi.mock('vue-router', () => ({
 vi.mock('@renderer/shared/ipc/client', () => ({ auralis: { library: {} } }))
 vi.mock('@renderer/features/playback/composables/usePlayback', () => ({
   usePlayback: () => ({
-    state: { selectedTrackId: 1, currentTrackId: null, isPlaying: false },
+    state: { currentTrackId: null, isPlaying: false },
   }),
 }))
 vi.mock('../composables/useAlbumDetailPlayback', () => ({
@@ -254,7 +254,8 @@ it('returns to the unified search and preserves its origin through more albums',
   const { root } = await mountAlbum(null)
   ;(byClass(root, 'test-gallery-open').props.onClick as () => void)()
   expect(navigation.push).toHaveBeenCalledWith({
-    name: 'album-detail', query: { artist: 'Other', title: 'Next', returnTo: '/search' },
+    name: 'album-detail',
+    query: { artist: 'Other', title: 'Next', returnTo: '/search' },
   })
   ;(byClass(root, 'album-detail-back').props.onClick as () => void)()
   expect(navigation.push).toHaveBeenLastCalledWith('/search')
@@ -303,6 +304,11 @@ it('exposes cover sampling and restores a saved color from the inline controls',
 
 it('does not pass library selection to the detail track list', async () => {
   const { root } = await mountAlbum(null)
+  const { useLibraryTrackSelection } =
+    await import('@renderer/features/library/composables/useLibraryTrackSelection')
+  useLibraryTrackSelection().selectTrack(1)
+  const { nextTick } = await import('vue')
+  await nextTick()
   expect(byClass(root, 'test-detail-track-list').props['selected-track-id']).toBeUndefined()
   expect(byClass(root, 'test-detail-track-list').props.selectedTrackId).toBeUndefined()
 })

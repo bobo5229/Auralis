@@ -54,6 +54,7 @@ export async function createMainRuntime(
   artworkCacheDir: string,
   windowBehavior: WindowBehaviorController,
   writeAdmission: DatabaseWriteAdmission,
+  onFileMissing: (trackId: number, filePath: string) => Promise<void>,
 ): Promise<{ shutdown(): Promise<void> }> {
   const trackRepository = new TrackRepository(db)
   const libraryRootRepository = new LibraryRootRepository(db)
@@ -116,8 +117,7 @@ export async function createMainRuntime(
     tracks: trackRepository,
     getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
     files: playbackFileCoordinator,
-    writeAdmission,
-    libraryChanged: (event) => sendToRenderer(ipcChannels.library.changed, event),
+    onFileMissing,
   })
   const getAudioUrl = (trackId: number) => playbackResources.getAudioUrl(trackId)
   const metadataWatchService = new MetadataWatchService(

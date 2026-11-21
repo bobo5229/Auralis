@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import { logger } from '@main/logging/logger'
 import { isSupportedAudioFile as isPlayableAudioExtension } from '@main/shared/audioFileFilter'
 import { isPathUnderAnyRoot } from './audioPathGuard'
+import { isMissingFileError } from './audioMissingHandler'
 import { AUDIO_FILE_SIZE_HEADER, AUDIO_FILE_MTIME_HEADER } from '@shared/types/audioDecode'
 import { DatabaseWriteAdmissionError } from '@main/database/databaseWriteAdmission'
 
@@ -28,11 +29,6 @@ export type AudioProtocolResolver = {
   getFilePathByTrackId: (trackId: number) => string | null
   getLibraryRootPaths: () => string[]
   onFileMissing?: (trackId: number, filePath: string) => void | Promise<void>
-}
-
-function isMissingFileError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === 'ENOENT' || code === 'ENOTDIR'
 }
 
 export function buildAudioTrackUrl(trackId: number): string {

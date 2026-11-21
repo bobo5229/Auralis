@@ -20,7 +20,6 @@ function fixture() {
     currentIndex: 0,
     currentTrack: null,
     currentTrackId: null,
-    selectedTrackId: null,
     playbackMode: 'sequential',
     isPlaying: false,
     isMuted: false,

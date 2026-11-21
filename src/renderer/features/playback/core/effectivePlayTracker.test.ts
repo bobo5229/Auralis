@@ -228,6 +228,115 @@ describe('EffectivePlayTracker', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('flushes a failed record immediately on exit with its original session and timestamp', async () => {
+    recordEffectivePlay.mockRejectedValueOnce(new Error('database busy'))
+    tracker.start(7)
+    playFor(55)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(recordEffectivePlay).toHaveBeenCalledOnce()
+    const original = recordEffectivePlay.mock.calls[0][0]
+    await tracker.shutdown()
+    expect(recordEffectivePlay.mock.calls).toEqual([[original], [original]])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('settles the qualifying final interval and shares its in-flight shutdown write', async () => {
+    let release!: (result: { ok: boolean }) => void
+    recordEffectivePlay.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+    tracker.start(7)
+    playFor(54.5)
+    now += 500
+    expect(recordEffectivePlay).not.toHaveBeenCalled()
+    const closing = tracker.shutdown()
+    expect(tracker.shutdown()).toBe(closing)
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(1)
+    let finished = false
+    void closing.then(() => {
+      finished = true
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(finished).toBe(false)
+    release({ ok: true })
+    await closing
+    tracker.start(8)
+    await tracker.shutdown()
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps a failed exit retryable without scheduling another background write', async () => {
+    recordEffectivePlay.mockRejectedValue(new Error('persistent failure'))
+    tracker.start(7)
+    playFor(55)
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(tracker.shutdown()).rejects.toThrow('Unable to save final effective play counts')
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(2)
+    recordEffectivePlay.mockResolvedValue({ ok: true })
+    await tracker.shutdown()
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(3)
+    expect(new Set(recordEffectivePlay.mock.calls.map(([payload]) => payload)).size).toBe(1)
+  })
+
+  it('reports a rejected final record once without replaying invalid input', async () => {
+    tracker.start(7)
+    playFor(54)
+    now += 1000
+    recordEffectivePlay.mockResolvedValue({ ok: false })
+    await expect(tracker.shutdown()).rejects.toThrow('Unable to save final effective play counts')
+    await tracker.shutdown()
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([true, false])(
+    'does not overlap a timed-out write when its late result succeeds=%s',
+    async (success) => {
+      let release!: () => void
+      recordEffectivePlay.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            release = () => (success ? resolve({ ok: true }) : reject(new Error('late failure')))
+          }),
+      )
+      tracker.start(7)
+      playFor(55)
+      const closing = expect(tracker.shutdown()).rejects.toThrow('timed out')
+      await vi.advanceTimersByTimeAsync(2000)
+      await closing
+      const retry = tracker.shutdown()
+      expect(recordEffectivePlay).toHaveBeenCalledTimes(1)
+      release()
+      await retry
+      expect(recordEffectivePlay).toHaveBeenCalledTimes(success ? 1 : 2)
+      expect(new Set(recordEffectivePlay.mock.calls.map(([payload]) => payload)).size).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    },
+  )
+
+  it('leaves a late failure queued for an explicit retry after the exit deadline', async () => {
+    let rejectWrite!: (error: Error) => void
+    recordEffectivePlay.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectWrite = reject
+      }),
+    )
+    tracker.start(7)
+    playFor(55)
+    const closing = expect(tracker.shutdown()).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(2000)
+    await closing
+    rejectWrite(new Error('database unavailable'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(1)
+    await tracker.shutdown()
+    expect(recordEffectivePlay).toHaveBeenCalledTimes(2)
+  })
+
   it('retries synchronous transport failures without interrupting playback sampling', async () => {
     recordEffectivePlay.mockImplementationOnce(() => {
       throw new Error('transport unavailable')

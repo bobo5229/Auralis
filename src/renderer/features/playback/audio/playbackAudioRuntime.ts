@@ -1,5 +1,5 @@
 import { GaplessAudioEngine } from './gaplessAudioEngine'
-import type { AudioDecodeProbe } from '@shared/types/audioDecode'
+import type { AudioDecodeProbe, AudioResource } from '@shared/types/audioDecode'
 
 type StartOptions = { preferGapless: boolean; decodeProbe?: AudioDecodeProbe | null }
 type NextOptions = {
@@ -42,7 +42,23 @@ export interface PlaybackAudioRuntimeOptions {
   releaseReadLease?: (leaseId: string) => Promise<unknown> | void
 }
 
-export interface PlaybackAudioRuntime {
+export type PlaybackSource = 'native' | AudioResource
+
+export interface PlaybackAudioRuntime extends Omit<
+  WebPlaybackAudioRuntime,
+  'start' | 'scheduleNext'
+> {
+  prepareStart(trackId: number, preferGapless: boolean): Promise<PlaybackSource>
+  prepareNext(trackId: number): Promise<PlaybackSource>
+  start(trackId: number, source: PlaybackSource, options: { preferGapless: boolean }): Promise<void>
+  scheduleNext(
+    trackId: number,
+    source: PlaybackSource,
+    options: Omit<NextOptions, 'decodeProbe'>,
+  ): Promise<boolean>
+}
+
+export interface WebPlaybackAudioRuntime {
   start(trackId: number, url: string, options: StartOptions): Promise<void>
   resume(): Promise<void>
   pause(): void
@@ -74,7 +90,7 @@ function describeMediaError(code: number): string {
 export function createPlaybackAudioRuntime(
   callbacks: PlaybackAudioCallbacks,
   options?: PlaybackAudioRuntimeOptions,
-): PlaybackAudioRuntime {
+): WebPlaybackAudioRuntime {
   const audio = options?.audio ?? new Audio()
   const acquireReadLease =
     options?.acquireReadLease ??
@@ -88,6 +104,8 @@ export function createPlaybackAudioRuntime(
       : undefined)
 
   let activeBackend: 'html-audio' | 'gapless' | 'idle' = 'idle'
+  // Includes decoding before the gapless backend becomes active.
+  let ownsGapless = false
   let currentTrackId: number | null = null
   let isDisposed = false
   let htmlAudioLeaseId: string | null = null
@@ -206,13 +224,6 @@ export function createPlaybackAudioRuntime(
     callbacks.onBufferingChange?.(true)
   }
 
-  const onStalled = () => {
-    if (activeBackend !== 'html-audio') return
-    // A fetch stall can leave enough buffered media to keep playing. Only
-    // waiting (or pause/end/error) stops sampling the actual media position.
-    callbacks.onBufferingChange?.(true)
-  }
-
   const onPlaying = () => {
     if (activeBackend !== 'html-audio') return
     callbacks.onBufferingChange?.(false)
@@ -262,8 +273,9 @@ export function createPlaybackAudioRuntime(
   audio.addEventListener('pause', onPause)
   audio.addEventListener('seeking', onSeeking)
   audio.addEventListener('seeked', onSeeked)
+  // HTMLMediaElement can continue playing buffered audio during a network stall.
+  // Only waiting signals that playback has actually run out of data.
   audio.addEventListener('waiting', onWaiting)
-  audio.addEventListener('stalled', onStalled)
   audio.addEventListener('playing', onPlaying)
   audio.addEventListener('canplay', onCanPlay)
   audio.addEventListener('ended', onEnded)
@@ -311,6 +323,7 @@ export function createPlaybackAudioRuntime(
       releaseReadLease?.(htmlAudioLeaseId)
       htmlAudioLeaseId = null
     }
+    if (!audio.src) return
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
@@ -321,7 +334,10 @@ export function createPlaybackAudioRuntime(
     activeSessionId += 1
     currentTrackId = null
     activeBackend = 'idle'
-    gaplessEngine.cancel()
+    if (ownsGapless) {
+      ownsGapless = false
+      gaplessEngine.cancel()
+    }
     clearHtmlAudio()
   }
 
@@ -332,6 +348,7 @@ export function createPlaybackAudioRuntime(
     currentTrackId = trackId
 
     if (startOptions.preferGapless) {
+      ownsGapless = true
       const started = await gaplessEngine
         .start(trackId, url, 0, startOptions.decodeProbe)
         .catch(() => false)
@@ -351,6 +368,7 @@ export function createPlaybackAudioRuntime(
         callbacks.onPlayingChange(snapshot.isPlaying)
         return
       }
+      ownsGapless = false
       gaplessEngine.cancel()
     }
 
@@ -486,7 +504,6 @@ export function createPlaybackAudioRuntime(
     audio.removeEventListener('seeking', onSeeking)
     audio.removeEventListener('seeked', onSeeked)
     audio.removeEventListener('waiting', onWaiting)
-    audio.removeEventListener('stalled', onStalled)
     audio.removeEventListener('playing', onPlaying)
     audio.removeEventListener('canplay', onCanPlay)
     audio.removeEventListener('ended', onEnded)

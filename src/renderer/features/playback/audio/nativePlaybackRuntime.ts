@@ -1,4 +1,5 @@
 import type { AuralisApi } from '@shared/ipc/api'
+import type { AudioResource } from '@shared/types/audioDecode'
 import type { NativePlaybackCommand, NativePlaybackEvent } from '@shared/ipc/contracts'
 import {
   createPlaybackAudioRuntime,
@@ -70,12 +71,12 @@ export function createNativePlaybackRuntime(
     if (event.kind === 'ended') callbacks.onEnded(null)
   }
   const unsubscribe = api.onNativeEvent(receive)
-  function clear(options?: { replacing?: boolean }): void {
-    const replacing = options?.replacing === true
+  function clearNative(replacing: boolean): void {
+    const ownsNative = native || retainedSession !== null
     const cancelPendingNative = native && starting
     if (replacing && native && !cancelPendingNative) {
       retainedSession = session
-      // Silence the old song while its replacement URL is resolved, keeping the
+      // Silence the old song while its replacement is prepared, keeping the
       // decoder and output alive. Main owns the eventual file-unload barrier.
       void api.nativeCommand({ action: 'pause', session }).catch(warn)
       void api.nativeCommand({ action: 'cancel-next', session }).catch(warn)
@@ -84,30 +85,41 @@ export function createNativePlaybackRuntime(
     native = false
     starting = false
     snapshot = idle()
-    fallback.clear()
-    if (!replacing || cancelPendingNative) {
+    if (ownsNative && (!replacing || cancelPendingNative)) {
       retainedSession = null
       void api.nativeCommand({ action: 'stop', session }).catch(warn)
     }
   }
+  function clear(options?: { replacing?: boolean }): void {
+    clearNative(options?.replacing === true)
+    fallback.clear()
+  }
+  async function webResource(trackId: number): Promise<AudioResource> {
+    const resource = await api.getAudioUrl(trackId)
+    if (!resource?.url) throw new Error('Audio file is unavailable')
+    return resource
+  }
   return {
-    async start(trackId, url, options) {
+    async prepareStart(trackId, preferGapless) {
+      if (preferGapless) {
+        const owner = session
+        const { available } = await api.nativeAvailability()
+        if (disposed || owner !== session) throw new Error('Playback request superseded')
+        if (available) return 'native'
+        warn(new Error('mpv unavailable; using Web Audio'))
+      }
+      return webResource(trackId)
+    },
+    async prepareNext(trackId) {
+      return native ? 'native' : webResource(trackId)
+    },
+    async start(trackId, source, options) {
+      if (disposed) return
+      if (source !== 'native') {
+        clearNative(false)
+        return fallback.start(trackId, source.url, { ...options, decodeProbe: source.decodeProbe })
+      }
       clear({ replacing: true })
-      const requestSession = session
-      let availability: { available: boolean }
-      try {
-        availability = options.preferGapless ? await api.nativeAvailability() : { available: false }
-      } catch (error) {
-        if (session !== requestSession || disposed) return
-        clear()
-        throw error
-      }
-      if (session !== requestSession || disposed) return
-      if (!availability.available) {
-        clear()
-        if (options.preferGapless) warn(new Error('mpv unavailable; using Web Audio'))
-        return fallback.start(trackId, url, options)
-      }
       native = true
       starting = true
       retainedSession = null
@@ -164,9 +176,17 @@ export function createNativePlaybackRuntime(
       fallback.setVolume(value, isMuted)
       if (native) fire({ action: 'volume', session, volume, muted })
     },
-    async scheduleNext(trackId, url, options) {
-      if (!native)
-        return fallback.scheduleNext(trackId, url, { ...options, trimBoundarySilence: false })
+    async scheduleNext(trackId, source, options) {
+      if (source !== 'native')
+        return (
+          !native &&
+          fallback.scheduleNext(trackId, source.url, {
+            ...options,
+            decodeProbe: source.decodeProbe,
+            trimBoundarySilence: false,
+          })
+        )
+      if (!native) return false
       const requestSession = session
       const result = await api.nativeCommand({
         action: 'next',

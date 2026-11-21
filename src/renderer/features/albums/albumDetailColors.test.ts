@@ -35,7 +35,7 @@ describe('album detail colors', () => {
   it('keeps a black source near black on the main panel while preserving the side surfaces', () => {
     const colors = albumDetailColors({ r: 0, g: 0, b: 0 })
     expect(colors.main).toEqual({ r: 18, g: 18, b: 18 })
-    expect(colors.more).toEqual({ r: 46, g: 46, b: 46 })
+    expect(colors.more).toEqual({ r: 28, g: 28, b: 28 })
     expect(colors.side).toEqual({ r: 41, g: 41, b: 41 })
     expect(getContrastRatio(colors.mainText, colors.main)).toBeGreaterThanOrEqual(4.5)
     expect(getContrastRatio(colors.mainMuted, colors.main)).toBeGreaterThanOrEqual(4.5)
@@ -55,6 +55,13 @@ describe('album detail colors', () => {
       getContrastRatio(readableAlbumText({ r: 70, g: 70, b: 70 }, background), background),
     ).toBeGreaterThanOrEqual(4.5)
   })
+  it('chooses readable title and year colors for the composited purple gallery', () => {
+    const { more, moreText, moreFaint } = albumDetailColors({ r: 130, g: 85, b: 255 })
+    expect(more).toEqual({ r: 128, g: 88, b: 245 })
+    expect(getContrastRatio(moreText, more)).toBeGreaterThanOrEqual(4.5)
+    expect(getContrastRatio(moreFaint, more)).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('keeps text readable on cover-derived light and dark surfaces', () => {
     for (const source of [
       { r: 246, g: 213, b: 213 },
@@ -79,9 +86,10 @@ describe('album detail colors', () => {
       expect(getContrastRatio(c.sideText, c.side)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.sideMuted, c.side)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.sideFaint, c.side)).toBeGreaterThanOrEqual(4.5)
-      if (getRelativeLuminance(source) > 0.01)
+      if (getRelativeLuminance(source) > 0.01) {
         expect(getRelativeLuminance(c.main)).toBeGreaterThan(getRelativeLuminance(c.more))
-      expect(getRelativeLuminance(c.more)).toBeGreaterThan(getRelativeLuminance(c.side))
+        expect(getRelativeLuminance(c.more)).toBeGreaterThan(getRelativeLuminance(c.side))
+      }
       expect(getRelativeLuminance(c.side)).toBeGreaterThan(getRelativeLuminance(c.accent))
       expect(getContrastRatio(c.accentText, c.accent)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.accentBorder, c.main)).toBeGreaterThanOrEqual(1.5)

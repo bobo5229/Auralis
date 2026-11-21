@@ -65,6 +65,7 @@ export class GaplessAudioEngine {
   private volume = 1
   private muted = false
   private generation = 0
+  private prefetchGeneration: number | null = null
   private destroyed = false
   private activePreparation: number | null = null
   private reservedBytes = 0
@@ -208,6 +209,7 @@ export class GaplessAudioEngine {
     this.cancelScheduledNext()
     const pending = this.prepare(trackId, url, options.decodeProbe)
     const generation = this.generation
+    this.prefetchGeneration = generation
     if (
       !(await pending) ||
       !this.isCurrent(generation) ||
@@ -307,6 +309,10 @@ export class GaplessAudioEngine {
   }
 
   cancelScheduledNext(): void {
+    // A queue edit can arrive during the first decode or a suspended-context
+    // resume. Only the preparation submitted by scheduleNext owns these resources.
+    if (this.prefetchGeneration !== this.generation) return
+    this.prefetchGeneration = null
     this.generation++
     this.abortController?.abort()
     this.abortController = null
@@ -415,6 +421,7 @@ export class GaplessAudioEngine {
 
   private promoteScheduledNext(boundaryAt: number): void {
     if (!this.nextSource || !this.next) return
+    this.prefetchGeneration = null
     this.current = this.next
     this.next = null
     this.currentSource = this.nextSource

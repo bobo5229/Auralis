@@ -209,6 +209,7 @@ function start(admission = new DatabaseWriteAdmission()) {
     'isolated-artwork',
     {} as Parameters<typeof createMainRuntime>[2],
     admission,
+    vi.fn(async () => {}),
   )
 }
 beforeEach(() => {

@@ -22,10 +22,6 @@ export function usePlaybackQueue() {
   const isQueueEmpty = computed(() => !currentTrack.value || queue.value.length === 0)
   const totalCount = computed(() => queue.value.length)
 
-  async function playTrack(trackId: number): Promise<void> {
-    await playback.playTrackFromQueue(playback.state.queue, trackId)
-  }
-
   function isActive(trackId: number): boolean {
     return trackId === playback.state.currentTrackId
   }
@@ -36,7 +32,7 @@ export function usePlaybackQueue() {
     upcomingTracks,
     isQueueEmpty,
     totalCount,
-    playTrack,
+    playTrack: playback.playTrackInCurrentQueue,
     isActive,
   }
 }

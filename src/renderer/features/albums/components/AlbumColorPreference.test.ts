@@ -96,11 +96,13 @@ function mount(
   artworkKey: Ref<string | null>,
   cover: HTMLImageElement | null = null,
   onSamplingChange = vi.fn(),
+  anchors = ref([anchor]),
+  component = AlbumColorPreference,
 ) {
   const app = renderer.createApp({
     render: () =>
-      h(AlbumColorPreference, {
-        anchors: [anchor],
+      h(component, {
+        anchors: anchors.value,
         artworkKey: artworkKey.value,
         coverImage: cover,
         coverReady: Boolean(cover),
@@ -183,7 +185,7 @@ it('updates the closed button with the current cover color and respects custom a
   expect(swatch().style.backgroundColor).toBe('#112233')
 })
 
-it('hides reset when the saved RGB matches the loaded automatic color', async () => {
+it('can reset a saved tint even when the automatic palette later matches its RGB', async () => {
   const color = { r: 18, g: 52, b: 86 }
   setAlbumColorPreference([anchor], color)
   mount(ref('reset-equal-auto'))
@@ -194,24 +196,26 @@ it('hides reset when the saved RGB matches the loaded automatic color', async ()
   expect(root.querySelector('.album-color-reset')).not.toBeNull()
   const button = root.querySelector('.album-color-reset')!
   Object.assign(document, { activeElement: button })
-  const trigger = root.querySelector('.album-color-trigger')!
-  const focus = vi.spyOn(trigger, 'focus')
+  const focus = vi.spyOn(root.querySelector('.album-color-trigger')!, 'focus')
   palettes.get('reset-equal-auto')!(color)
   await settle()
+  expect(root.querySelector('.album-color-reset')).toBe(button)
+  ;(button.props.onClick as () => void)()
+  await settle()
+  expect(getAlbumColorPreference([anchor])).toBeNull()
   expect(root.querySelector('.album-color-reset')).toBeNull()
   expect(focus).toHaveBeenCalled()
-  expect(String(root.querySelector('.album-color-actions')!.props.class)).not.toContain('has-reset')
-  setAlbumColorPreference([anchor], { ...color, b: 87 })
-  await settle()
-  expect(root.querySelector('.album-color-reset')).not.toBeNull()
+  expect(swatch().style.backgroundColor).toBe('#123456')
 })
 
-it('uses the default preference when a newly sampled RGB equals the automatic color', async () => {
-  const cover = { complete: true, naturalWidth: 100, src: 'artwork://same-color' } as HTMLImageElement
-  mount(ref('sample-equal-auto'), cover)
-  await settle()
-  palettes.get('sample-equal-auto')!({ r: 18, g: 52, b: 86 })
-  await settle()
+const sampleImage = {
+  complete: true,
+  naturalWidth: 100,
+  src: 'artwork://same-color',
+} as HTMLImageElement
+const sampledColor = { r: 18, g: 52, b: 86 }
+
+async function samplePixel() {
   ;(root.querySelector('.album-color-trigger')!.props.onClick as () => void)()
   await settle()
   ;(root.querySelector('.album-color-sample')!.props.onClick as () => void)()
@@ -225,14 +229,101 @@ it('uses the default preference when a newly sampled RGB equals the automatic co
   })
   ;(image.props.onLoad as () => void)()
   ;(image.props.onPointerdown as (event: unknown) => void)({
-    clientX: 20, clientY: 20, preventDefault: vi.fn(),
+    clientX: 20,
+    clientY: 20,
+    preventDefault: vi.fn(),
   })
   await settle()
-  expect(getAlbumColorPreference([anchor])).toBeNull()
-  expect(swatch().style.backgroundColor).toBe('#123456')
-  ;(root.querySelector('.album-color-trigger')!.props.onClick as () => void)()
+}
+
+it.each(['palette first', 'sample first'])(
+  'uses the default when a new sample matches automatic RGB (%s)',
+  async (order) => {
+    const key = `sample-equal-auto-${order}`
+    mount(ref(key), sampleImage)
+    await settle()
+    if (order === 'sample first') {
+      await samplePixel()
+      expect(getAlbumColorPreference([anchor])).toEqual(sampledColor)
+    }
+    palettes.get(key)!(sampledColor)
+    await settle()
+    if (order === 'palette first') await samplePixel()
+    expect(getAlbumColorPreference([anchor])).toBeNull()
+    expect(swatch().style.backgroundColor).toBe('#123456')
+    ;(root.querySelector('.album-color-trigger')!.props.onClick as () => void)()
+    await settle()
+    expect(root.querySelector('.album-color-reset')).toBeNull()
+  },
+)
+
+it('resolves only the sampled album after navigating to another album with its own tint', async () => {
+  const key = ref('pending-old-album')
+  const anchors = ref([anchor])
+  mount(key, sampleImage, vi.fn(), anchors)
   await settle()
-  expect(root.querySelector('.album-color-reset')).toBeNull()
+  await samplePixel()
+  const otherAlbum = [{ ...anchor, id: anchor.id + 1 }]
+  setAlbumColorPreference(otherAlbum, sampledColor)
+  anchors.value = otherAlbum
+  key.value = 'pending-new-album'
+  await settle()
+  palettes.get('pending-old-album')!(sampledColor)
+  await settle()
+  expect(getAlbumColorPreference([anchor])).toBeNull()
+  expect(getAlbumColorPreference(otherAlbum)).toEqual(sampledColor)
+})
+
+it('resumes an interrupted sample with fresh palette and preference modules after restart', async () => {
+  const key = ref('pending-restart-album')
+  mount(key, sampleImage)
+  await settle()
+  await samplePixel()
+  expect(getAlbumColorPreference([anchor])).toEqual(sampledColor)
+  mounted.pop()!.unmount()
+  vi.resetModules()
+  const reopenedComponent = (await import('./AlbumColorPreference.vue')).default
+  const reopenedPreferences = await import('../albumColorPreferences')
+  mount(key, sampleImage, vi.fn(), ref([anchor]), reopenedComponent)
+  await settle()
+  expect(worker.extract).toHaveBeenCalledTimes(2)
+  palettes.get(key.value)!(sampledColor)
+  await settle()
+  expect(reopenedPreferences.getAlbumColorPreference([anchor])).toBeNull()
+  expect(swatch().style.backgroundColor).toBe('#123456')
+})
+
+it('keeps a later sample of the same RGB when artwork changed before the first palette finished', async () => {
+  const key = ref('sample-before-artwork-change')
+  mount(key, sampleImage)
+  await settle()
+  await samplePixel()
+  key.value = 'sample-after-artwork-change'
+  await settle()
+  await samplePixel()
+  palettes.get(key.value)!({ r: 1, g: 2, b: 3 })
+  palettes.get('sample-before-artwork-change')!(sampledColor)
+  await settle()
+  expect(getAlbumColorPreference([anchor])).toEqual(sampledColor)
+})
+
+it('retains the manual sample when the pending palette resolves to fallback', async () => {
+  let finish!: () => void
+  const key = 'sample-palette-fallback'
+  worker.extract.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ ...FALLBACK_PALETTE, key, dominant: sampledColor })
+      }),
+  )
+  mount(ref(key), sampleImage)
+  await settle()
+  await samplePixel()
+  finish()
+  await settle()
+  expect(getAlbumColorPreference([anchor])).toEqual(sampledColor)
+  const saved = JSON.parse(localStorage.getItem('auralis-album-color-preferences-v1')!)
+  expect(saved.preferences).toEqual([{ anchors: [anchor], color: sampledColor }])
 })
 
 it('does not show an old cover result after switching albums', async () => {

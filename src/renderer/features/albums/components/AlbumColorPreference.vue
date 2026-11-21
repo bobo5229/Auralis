@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useArtworkPalette } from '@renderer/shared/artwork/useArtworkPalette'
+import { getArtworkPalette, useArtworkPalette } from '@renderer/shared/artwork/useArtworkPalette'
+import type { RgbColor } from '@renderer/shared/color/types'
 import AppDialog from '@renderer/shared/dialog/AppDialog.vue'
 import { createCoverColorSampler } from '../utils/sampleCoverColor'
 import {
   getAlbumColorPreference,
+  getPendingAlbumColorSample,
   setAlbumColorPreference,
   type AlbumColorAnchor,
 } from '../albumColorPreferences'
@@ -39,11 +41,21 @@ const automaticColor = computed(() =>
     ? palette.value.dominant
     : null,
 )
-function matchesAutomatic(color: { r: number; g: number; b: number }): boolean {
-  const automatic = automaticColor.value
+function matchesAutomatic(color: RgbColor, automatic: RgbColor | null | undefined): boolean {
   return !!automatic && color.r === automatic.r && color.g === automatic.g && color.b === automatic.b
 }
-const canReset = computed(() => !!preference.value && !matchesAutomatic(preference.value))
+watch(
+  () => props.artworkKey && getPendingAlbumColorSample(props.anchors, props.artworkKey),
+  async (settleSample) => {
+    const { artworkKey, anchors } = props
+    if (!settleSample || !artworkKey) return
+    const result = await getArtworkPalette(artworkKey)
+    const saved = settleSample(result.quality === 'fallback' ? undefined : result.dominant)
+    if (!saved && props.artworkKey === artworkKey && props.anchors === anchors) error.value = true
+  },
+  { immediate: true },
+)
+const canReset = computed(() => preference.value !== null)
 watch(canReset, (visible) => {
   if (!visible && resetButton.value && typeof document !== 'undefined' && document.activeElement === resetButton.value)
     trigger.value?.focus()
@@ -61,7 +73,13 @@ function selectColor(hex: string): void {
     g: parseInt(hex.slice(3, 5), 16),
     b: parseInt(hex.slice(5, 7), 16),
   }
-  error.value = !setAlbumColorPreference(props.anchors, matchesAutomatic(color) ? null : color)
+  const { artworkKey, anchors } = props
+  if (!artworkKey || palette.value.key === artworkKey) {
+    const selected = matchesAutomatic(color, automaticColor.value) ? null : color
+    error.value = !setAlbumColorPreference(anchors, selected)
+    return
+  }
+  error.value = !setAlbumColorPreference(anchors, color, artworkKey)
 }
 function resetColor(): void {
   error.value = !setAlbumColorPreference(props.anchors, null)

@@ -1,55 +1,23 @@
 import { stat } from 'node:fs/promises'
-import { statSync } from 'node:fs'
 import type { AudioDecodeProbe, AudioResource } from '@shared/types/audioDecode'
-import type { LibraryChangedEvent } from '@shared/types/libraryEvents'
 import type { TrackRepository } from '@main/repositories/trackRepository'
 import type { PlaybackFileCoordinator } from '@main/features/audio/playbackFileCoordinator'
 import { isPathUnderAnyRoot } from '@main/features/audio/audioPathGuard'
 import { probeAudioDecode } from '@main/features/audio/audioDecodeProbe'
 import { isPlayableAudioExtension, buildAudioTrackUrl } from '@main/features/audio/audioProtocol'
-import {
-  DatabaseWriteAdmissionError,
-  type DatabaseWriteAdmission,
-} from '@main/database/databaseWriteAdmission'
+import { DatabaseWriteAdmissionError } from '@main/database/databaseWriteAdmission'
+import { isMissingFileError } from '@main/features/audio/audioMissingHandler'
 
 interface PlaybackResourceDependencies {
-  tracks: Pick<TrackRepository, 'getFilePathById' | 'markMissingByFilePaths'>
+  tracks: Pick<TrackRepository, 'getFilePathById'>
   getRootPaths(): string[]
   files: Pick<PlaybackFileCoordinator, 'acquireReadLease' | 'releaseReadLease'>
-  libraryChanged(event: LibraryChangedEvent): void
-  writeAdmission?: Pick<DatabaseWriteAdmission, 'runWrite'>
-}
-
-function isMissingFileError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === 'ENOENT' || code === 'ENOTDIR'
+  onFileMissing(trackId: number, filePath: string): Promise<void>
 }
 
 /** Resolves playable library resources while retaining file access and missing-track policy. */
 export class PlaybackResourceService {
   constructor(private readonly dependencies: PlaybackResourceDependencies) {}
-
-  private async markFileMissing(trackId: number, filePath: string): Promise<void> {
-    const mark = () => {
-      if (this.dependencies.tracks.getFilePathById(trackId) !== filePath) return
-      if (!isPathUnderAnyRoot(filePath, this.dependencies.getRootPaths())) return
-      try {
-        if (statSync(filePath).isFile()) return
-      } catch (error) {
-        if (!isMissingFileError(error)) throw error
-      }
-      const trackIds = this.dependencies.tracks.markMissingByFilePaths([filePath])
-      if (trackIds.length > 0) {
-        this.dependencies.libraryChanged({
-          reason: 'track-missing',
-          trackIds,
-          filePaths: [filePath],
-        })
-      }
-    }
-    if (this.dependencies.writeAdmission) await this.dependencies.writeAdmission.runWrite(mark)
-    else mark()
-  }
 
   private async resolveResource(
     trackId: number,
@@ -64,7 +32,7 @@ export class PlaybackResourceService {
     try {
       const fileStats = await stat(filePath)
       if (!fileStats.isFile()) {
-        await this.markFileMissing(trackId, filePath)
+        await this.dependencies.onFileMissing(trackId, filePath)
         return null
       }
       const decodeProbe = includeDecodeProbe ? await probeAudioDecode(filePath) : null
@@ -77,7 +45,7 @@ export class PlaybackResourceService {
       return { filePath, decodeProbe }
     } catch (error) {
       if (error instanceof DatabaseWriteAdmissionError) throw error
-      if (isMissingFileError(error)) await this.markFileMissing(trackId, filePath)
+      if (isMissingFileError(error)) await this.dependencies.onFileMissing(trackId, filePath)
       return null
     } finally {
       this.dependencies.files.releaseReadLease(probeLease.leaseId)

@@ -26,7 +26,6 @@ export interface PlaybackState {
   queue: PlaybackTrack[]
   currentIndex: number
   currentTrack: PlaybackTrack | null
-  selectedTrackId: number | null
   currentTrackId: number | null
   playbackMode: PlaybackMode
   isPlaying: boolean

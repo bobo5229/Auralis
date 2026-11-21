@@ -161,17 +161,17 @@ function resolveSequentialAdvance(
   return { kind: 'noop' }
 }
 
-function resolveScopedShuffleCycle(
-  state: PlaybackTransitionState,
+function getScopedShuffleRound(
+  pool: PlaybackTrack[],
+  cycle: ShuffleCycle | null,
   fromTrackId: number,
   random: () => number,
-): PlaybackAdvanceDecision {
-  const pool = state.shuffleTrackPool!
+): ShuffleCycle {
   const poolIds = new Set(pool.map((track) => track.id))
-  let remaining = state.shuffleCycle?.remaining.filter((id) => poolIds.has(id)) ?? []
-  let seed = state.shuffleCycle?.seed ?? 0
+  let remaining = cycle?.remaining.filter((id) => poolIds.has(id)) ?? []
+  let seed = cycle?.seed ?? 0
   if (!remaining.length) {
-    const firstRound = state.shuffleCycle === null
+    const firstRound = cycle === null
     remaining = pool
       .filter((track) => !firstRound || track.id !== fromTrackId)
       .map((track) => track.id)
@@ -191,6 +191,33 @@ function resolveScopedShuffleCycle(
       ;[remaining[0], remaining[1]] = [remaining[1], remaining[0]]
     }
   }
+  return { seed, remaining }
+}
+
+/** Account for an explicit song choice without consuming a speculative preload. */
+export function shuffleCycleAfterSelection(
+  pool: PlaybackTrack[] | null,
+  cycle: ShuffleCycle | null | undefined,
+  fromTrackId: number,
+  selectedId: number,
+  random: () => number = Math.random,
+): ShuffleCycle | undefined {
+  if (!pool?.length || cycle === undefined) return undefined
+  // Leaving the starting track for an out-of-scope request still finishes its turn.
+  if (!pool.some((track) => track.id === selectedId)) {
+    return cycle === null ? getScopedShuffleRound(pool, cycle, fromTrackId, random) : undefined
+  }
+  const round = getScopedShuffleRound(pool, cycle, fromTrackId, random)
+  return { seed: round.seed, remaining: round.remaining.filter((id) => id !== selectedId) }
+}
+
+function resolveScopedShuffleCycle(
+  pool: PlaybackTrack[],
+  cycle: ShuffleCycle | null,
+  fromTrackId: number,
+  random: () => number,
+): PlaybackAdvanceDecision {
+  const { seed, remaining } = getScopedShuffleRound(pool, cycle, fromTrackId, random)
   const track = pool.find((item) => item.id === remaining[0])!
   return {
     kind: 'play',
@@ -251,6 +278,7 @@ export async function resolvePlaybackAdvance(
   source: PlaybackTransitionSource,
   trigger: PlaybackAdvanceTrigger,
   random: () => number = Math.random,
+  canSelectAlbum: () => boolean = () => true,
 ): Promise<PlaybackAdvanceDecision> {
   const fromTrackId = state.currentTrackId
   if (!fromTrackId) return { kind: 'noop' }
@@ -262,7 +290,22 @@ export async function resolvePlaybackAdvance(
     if (next?.id === state.queuedNextTrackId) {
       return {
         kind: 'play',
-        plan: { queue: state.queue, track: next, recordHistory: true, consumeQueued: true },
+        plan: {
+          queue: state.queue,
+          track: next,
+          recordHistory: true,
+          consumeQueued: true,
+          nextShuffleCycle:
+            state.playbackMode === 'shuffle'
+              ? shuffleCycleAfterSelection(
+                  state.shuffleTrackPool,
+                  state.shuffleCycle,
+                  fromTrackId,
+                  next.id,
+                  random,
+                )
+              : undefined,
+        },
       }
     }
   }
@@ -288,7 +331,12 @@ export async function resolvePlaybackAdvance(
   // 4. Shuffle
   if (state.playbackMode === 'shuffle') {
     if (state.shuffleCycle !== undefined && state.shuffleTrackPool?.length) {
-      return resolveScopedShuffleCycle(state, fromTrackId, random)
+      return resolveScopedShuffleCycle(
+        state.shuffleTrackPool,
+        state.shuffleCycle,
+        fromTrackId,
+        random,
+      )
     }
     if (state.shuffleTrackPool?.length) {
       return resolveScopedRandomAdvance(state.shuffleTrackPool, fromTrackId, random)
@@ -322,6 +370,7 @@ export async function resolvePlaybackAdvance(
     const inAlbum = resolveAlbumQueueAdvance(context, fromTrackId)
     if (inAlbum) return inAlbum
 
+    if (!canSelectAlbum()) return { kind: 'noop' }
     const nextContext = state.shuffleTrackPool?.length
       ? selectRandomAlbumShuffleContext(state.shuffleTrackPool, state.currentTrack, random)
       : await source.getRandomAlbumTracks(getAlbumKey(state.currentTrack))

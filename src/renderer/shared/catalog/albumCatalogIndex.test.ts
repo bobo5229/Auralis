@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { TrackListItem } from '@shared/types/libraryScan'
-import { getAlbumCatalogIndex } from '@renderer/shared/catalog/albumCatalogIndex'
+import {
+  getAlbumCatalogIndex,
+  getAlbumCatalogIndexIncrementally,
+} from '@renderer/shared/catalog/albumCatalogIndex'
 
 const track = (id: number, album: string, trackNo: number): TrackListItem => ({
   id,
@@ -86,4 +89,30 @@ it('reuses already immutable catalog objects while protecting derived containers
   expect(index.selectTracks('Artist', 'A')[0]).toBe(item)
   expect(index.albums[0].tracks[0]).toBe(item)
   expect(index.selectTracks('Artist', 'A')).toBe(index.selectTracks('Artist', 'A'))
+})
+
+it('yields during cold grouping, discards a cancelled build and shares the completed retry', async () => {
+  const source = Array.from({ length: 3000 }, (_, i) => track(i, String(i % 30), i))
+  let visited = 0
+  const observed = new Proxy(source, {
+    get(target, field, receiver) {
+      if (typeof field === 'string' && /^\d+$/.test(field)) visited++
+      return Reflect.get(target, field, receiver)
+    },
+  })
+  let current = true
+  let clock = 0
+  const time = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+  try {
+    const pending = getAlbumCatalogIndexIncrementally(observed, () => current)
+    expect(visited).toBeGreaterThan(0)
+    expect(visited).toBeLessThan(source.length)
+    current = false
+    await expect(pending).resolves.toBeNull()
+    const index = await getAlbumCatalogIndexIncrementally(observed, () => true)
+    expect(index?.albums).toEqual(getAlbumCatalogIndex([...source]).albums)
+    expect(getAlbumCatalogIndex(observed)).toBe(index)
+  } finally {
+    time.mockRestore()
+  }
 })

@@ -38,7 +38,7 @@ export function useLibraryContextMenu(
   },
 ) {
   const contextMenu = ref<LibraryContextMenuState | null>(null)
-  // 菜单选中态只在菜单打开期间生效，不写入播放器的持久选择。
+  // 菜单目标只在菜单打开期间高亮，持久选择由曲库维护。
   const contextSelectedTrackId = computed(() =>
     contextMenu.value?.source === 'track' ? contextMenu.value.trackId : null,
   )

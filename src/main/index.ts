@@ -134,18 +134,19 @@ void app
     const trackRepository = new TrackRepository(db)
     const libraryRootRepository = new LibraryRootRepository(db)
     const sendToRenderer = createRendererEventSender(() => BrowserWindow.getAllWindows())
+    const onFileMissing = createAudioMissingHandler({
+      tracks: trackRepository,
+      getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
+      admission: writeAdmission,
+      changed: (event) => sendToRenderer(ipcChannels.library.changed, event),
+    })
 
     registerAudioProtocol({
       getFilePathByTrackId: (trackId) =>
         shuttingDown ? null : trackRepository.getFilePathById(trackId),
       getLibraryRootPaths: () =>
         shuttingDown ? [] : libraryRootRepository.list().map((root) => root.path),
-      onFileMissing: createAudioMissingHandler({
-        tracks: trackRepository,
-        getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
-        admission: writeAdmission,
-        changed: (event) => sendToRenderer(ipcChannels.library.changed, event),
-      }),
+      onFileMissing,
     })
 
     systemTray = createSystemTray({
@@ -155,7 +156,7 @@ void app
       quit: windowBehavior.requestQuit,
       reportError: (error) => logger.warn({ error }, 'System tray is unavailable'),
     })
-    runtime = createMainRuntime(db, artworkCacheDir, windowBehavior, writeAdmission)
+    runtime = createMainRuntime(db, artworkCacheDir, windowBehavior, writeAdmission, onFileMissing)
     await runtime
     if (shuttingDown) return
     const mainWindow = createWindow()

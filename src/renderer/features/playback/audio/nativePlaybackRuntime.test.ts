@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AuralisApi } from '@shared/ipc/api'
 import type { NativePlaybackEvent } from '@shared/ipc/contracts'
 import { createNativePlaybackRuntime } from './nativePlaybackRuntime'
-import type { PlaybackAudioCallbacks, PlaybackAudioRuntime } from './playbackAudioRuntime'
+import type { PlaybackAudioCallbacks, WebPlaybackAudioRuntime } from './playbackAudioRuntime'
 import { EffectivePlayTracker } from '../core/effectivePlayTracker'
 
 function deferred<T>() {
@@ -25,7 +25,7 @@ function setup(available = true) {
     onSeeking: vi.fn(),
     onSeeked: vi.fn(),
   }
-  const fallback: PlaybackAudioRuntime = {
+  const fallback: WebPlaybackAudioRuntime = {
     start: vi.fn(),
     resume: vi.fn(),
     pause: vi.fn(),
@@ -47,6 +47,7 @@ function setup(available = true) {
   let receive!: (event: NativePlaybackEvent) => void
   const unsubscribe = vi.fn()
   const api = {
+    getAudioUrl: vi.fn(async (id: number) => ({ url: `audio://${id}` })),
     nativeAvailability: vi.fn(async () => ({ available })),
     nativeCommand: vi.fn(async () => ({ accepted: true })),
     onNativeEvent: vi.fn((handler: typeof receive) => {
@@ -79,7 +80,7 @@ describe('native playback renderer adapter', () => {
       const t = setup()
       const first = deferred<{ accepted: boolean }>()
       const second = deferred<{ accepted: boolean }>()
-      await t.runtime.start(1, 'audio://1', { preferGapless: true })
+      await t.runtime.start(1, 'native', { preferGapless: true })
       vi.mocked(t.api.nativeCommand)
         .mockReturnValueOnce(first.promise)
         .mockReturnValueOnce(second.promise)
@@ -101,11 +102,11 @@ describe('native playback renderer adapter', () => {
     async (action) => {
       const t = setup()
       const pending = deferred<{ accepted: boolean }>()
-      await t.runtime.start(1, 'audio://1', { preferGapless: true })
+      await t.runtime.start(1, 'native', { preferGapless: true })
       vi.mocked(t.api.nativeCommand).mockReturnValueOnce(pending.promise)
       const seek = t.runtime.seek(10)
       if (action === 'clear') t.runtime.clear()
-      if (action === 'replace') await t.runtime.start(3, 'audio://3', { preferGapless: true })
+      if (action === 'replace') await t.runtime.start(3, 'native', { preferGapless: true })
       if (action === 'boundary') t.emit(t.lastSession(), 'boundary')
       if (action === 'dispose') t.runtime.dispose()
       pending.resolve({ accepted: false })
@@ -117,7 +118,7 @@ describe('native playback renderer adapter', () => {
 
   it('reports a rejected current seek and settles its seeking callback', async () => {
     const t = setup()
-    await t.runtime.start(1, 'audio://1', { preferGapless: true })
+    await t.runtime.start(1, 'native', { preferGapless: true })
     vi.mocked(t.api.nativeCommand).mockResolvedValueOnce({ accepted: false })
     await expect(t.runtime.seek(10)).rejects.toThrow('seek was rejected')
     expect(t.callbacks.onSeeked).toHaveBeenCalledOnce()
@@ -139,7 +140,7 @@ describe('native playback renderer adapter', () => {
     t.callbacks.onSeeking = () => tracker.beginSeekingWithFallback()
     t.callbacks.onSeeked = () => tracker.endSeeking()
     try {
-      await t.runtime.start(1, 'audio://1', { preferGapless: true })
+      await t.runtime.start(1, 'native', { preferGapless: true })
       tracker.start(1)
       now = 1000
       tracker.sample()
@@ -171,8 +172,8 @@ describe('native playback renderer adapter', () => {
 
   it('passes the explicit soft transition opt-in through the typed native command', async () => {
     const test = setup()
-    await test.runtime.start(1, 'audio://1', { preferGapless: true })
-    await test.runtime.scheduleNext(2, 'audio://2', {
+    await test.runtime.start(1, 'native', { preferGapless: true })
+    await test.runtime.scheduleNext(2, 'native', {
       trimBoundarySilence: false,
       softTransition: true,
       softTransitionDurationSeconds: 5.5,
@@ -189,13 +190,13 @@ describe('native playback renderer adapter', () => {
   })
   it('accepts native progress and boundary once, ignoring replaced sessions', async () => {
     const test = setup()
-    await test.runtime.start(1, 'audio://1', { preferGapless: true })
+    await test.runtime.start(1, 'native', { preferGapless: true })
     const old = test.lastSession()
     test.emit(old)
     expect(test.runtime.getSnapshot().kind).toBe('mpv')
     test.emit(old, 'boundary')
     expect(test.callbacks.onEnded).toHaveBeenCalledWith(2)
-    await test.runtime.start(3, 'audio://3', { preferGapless: true })
+    await test.runtime.start(3, 'native', { preferGapless: true })
     test.emit(old, 'boundary')
     expect(test.callbacks.onEnded).toHaveBeenCalledTimes(1)
     test.runtime.dispose()
@@ -203,7 +204,7 @@ describe('native playback renderer adapter', () => {
   })
   it('discards the remaining boundary state when its callback clears playback', async () => {
     const test = setup()
-    await test.runtime.start(1, 'audio://1', { preferGapless: true })
+    await test.runtime.start(1, 'native', { preferGapless: true })
     vi.mocked(test.callbacks.onEnded).mockImplementationOnce(() => test.runtime.clear())
     test.emit(test.lastSession(), 'boundary')
     expect(test.callbacks.onEnded).toHaveBeenCalledWith(2)
@@ -215,22 +216,69 @@ describe('native playback renderer adapter', () => {
   })
   it('falls back only when mpv is unavailable, without old threshold-based silence trimming', async () => {
     const test = setup(false)
-    await test.runtime.start(1, 'audio://1', { preferGapless: true })
-    expect(test.fallback.start).toHaveBeenCalledOnce()
-    await test.runtime.scheduleNext(2, 'audio://2', { trimBoundarySilence: true })
+    const decodeProbe = {
+      fileSize: 1024,
+      fileMtimeMs: 10,
+      durationSeconds: 180,
+      numberOfChannels: 2,
+      sampleRate: 48000,
+    }
+    vi.mocked(test.api.getAudioUrl).mockImplementation(async (id) => ({
+      url: `audio://${id}`,
+      decodeProbe,
+    }))
+    const source = await test.runtime.prepareStart(1, true)
+    await test.runtime.start(1, source, { preferGapless: true })
+    expect(test.fallback.start).toHaveBeenCalledExactlyOnceWith(1, 'audio://1', {
+      preferGapless: true,
+      decodeProbe,
+    })
+    await test.runtime.scheduleNext(2, await test.runtime.prepareNext(2), {
+      trimBoundarySilence: true,
+    })
     expect(test.fallback.scheduleNext).toHaveBeenCalledWith(2, 'audio://2', {
+      decodeProbe,
       trimBoundarySilence: false,
     })
+    expect(vi.mocked(test.api.getAudioUrl).mock.calls).toEqual([[1], [2]])
     test.runtime.dispose()
   })
   it('marks a finished native stream idle so play restarts instead of resuming an empty mpv playlist', async () => {
     const test = setup()
-    await test.runtime.start(1, 'audio://1', { preferGapless: true })
+    await test.runtime.start(1, 'native', { preferGapless: true })
     test.emit(test.lastSession(), 'ended')
     expect(test.runtime.getSnapshot().kind).toBe('idle')
     expect(test.callbacks.onEnded).toHaveBeenCalledWith(null)
     test.runtime.dispose()
   })
+
+  it.each([false, true])(
+    'stops native ownership once on Web start (clear before prepare: %s)',
+    async (prepare) => {
+      const test = setup()
+      await test.runtime.start(1, 'native', { preferGapless: true })
+      const nativeSession = test.lastSession()
+      vi.mocked(test.api.nativeCommand).mockClear()
+      if (prepare) {
+        test.runtime.clear({ replacing: true })
+        expect(
+          vi.mocked(test.api.nativeCommand).mock.calls.map(([command]) => command.action),
+        ).toEqual(['pause', 'cancel-next'])
+      }
+      const web = await test.runtime.prepareStart(2, false)
+      await test.runtime.start(2, web, { preferGapless: false })
+      await test.runtime.start(3, { url: 'audio://3' }, { preferGapless: false })
+      const stops = vi
+        .mocked(test.api.nativeCommand)
+        .mock.calls.filter(([command]) => command.action === 'stop')
+      expect(stops).toHaveLength(1)
+      expect(stops[0][0].session).toBeGreaterThan(nativeSession)
+      expect(test.fallback.start).toHaveBeenCalledTimes(2)
+      test.emit(nativeSession)
+      expect(test.callbacks.onPlayingChange).not.toHaveBeenCalled()
+      test.runtime.dispose()
+    },
+  )
   it('cancels startup when paused during availability resolution', async () => {
     const test = setup()
     let resolve!: (result: { available: boolean }) => void
@@ -239,10 +287,11 @@ describe('native playback renderer adapter', () => {
         resolve = done
       }),
     )
-    const start = test.runtime.start(1, 'audio://1', { preferGapless: true })
+    const start = test.runtime.prepareStart(1, true)
     test.runtime.pause()
-    resolve({ available: true })
-    await start
+    resolve({ available: false })
+    await expect(start).rejects.toThrow('superseded')
+    expect(test.api.getAudioUrl).not.toHaveBeenCalled()
     expect(
       vi.mocked(test.api.nativeCommand).mock.calls.some(([request]) => request.action === 'start'),
     ).toBe(false)
@@ -254,7 +303,7 @@ describe('native playback renderer adapter', () => {
       if (request.action === 'start') throw new Error('Decode failed')
       return { accepted: true }
     })
-    await expect(test.runtime.start(1, 'audio://1', { preferGapless: true })).rejects.toThrow(
+    await expect(test.runtime.start(1, 'native', { preferGapless: true })).rejects.toThrow(
       'Decode failed',
     )
     expect(test.fallback.start).not.toHaveBeenCalled()

@@ -1,14 +1,18 @@
 import { ListeningProgressTracker } from '../core/listeningProgressTracker'
 import { reactive, readonly, ref, type DeepReadonly, type Ref } from 'vue'
 import type { PlaybackMode, PlaybackState, PlaybackTrack } from '../types'
-import {
-  createPlaybackAudioRuntime,
-  type PlaybackAudioCallbacks,
-  type PlaybackAudioRuntime,
+import type {
+  PlaybackAudioCallbacks,
+  PlaybackAudioRuntime,
+  PlaybackSource,
 } from '../audio/playbackAudioRuntime'
 import { EffectivePlayTracker } from '../core/effectivePlayTracker'
 import { PlaybackNavigationSession } from '../core/playbackNavigationSession'
+import { createMissingTrackFilter } from '../core/playbackQueueState'
+import { getAlbumIdentity } from '../core/playbackAlbumIdentity'
+import { getAlbumKey } from '../core/playbackTransitionPlanner'
 import type {
+  PlaybackAdvanceDecision,
   PlaybackAdvanceTrigger,
   PlaybackTransitionPlan,
   PlaybackTransitionSource,
@@ -63,13 +67,13 @@ export interface PlaybackPublicApi {
   readonly softTransitionDurationSeconds: Readonly<Ref<number>>
   readonly effectivePlayThresholdPercent: Readonly<Ref<number>>
   readonly isPlaybackPending: Readonly<Ref<boolean>>
-  selectTrack(trackId: number): void
   playTrackFromQueue(
     queue: readonly PlaybackTrack[],
     trackId: number,
     options?: PlayTrackFromQueueOptions,
   ): Promise<void>
   replaceCurrentPlaybackQueue(options: ReplaceCurrentPlaybackQueueOptions): boolean
+  playTrackInCurrentQueue(trackId: number): Promise<void>
   insertTrackAfterCurrent(track: PlaybackTrack): void
   insertTracksAfterCurrent(tracks: readonly PlaybackTrack[]): void
   setPlaybackMode(mode: PlaybackMode): void
@@ -140,7 +144,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     queue: [],
     currentIndex: -1,
     currentTrack: null,
-    selectedTrackId: null,
     currentTrackId: null,
     playbackMode: 'repeat-all',
     isPlaying: false,
@@ -156,6 +159,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   let pausedByUser = false
   let audioBuffering = false
   const missingTrackIds = new Set<number>()
+  let removeMissing = createMissingTrackFilter(missingTrackIds, playbackQueue)
 
   function setPlaybackError(err: unknown): void {
     seekRequests.invalidate()
@@ -180,21 +184,11 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       state.isPlaying = isPlaying && !pausedByUser
       effectivePlayTracker.setPlaying(state.isPlaying)
       listeningProgress?.setPlaying(state.isPlaying)
-      const snapshot = audioRuntime.getSnapshot()
-      if (
-        recoveredFromBuffering &&
-        !isDisposed &&
-        !pausedByUser &&
-        state.currentTrackId !== null &&
-        ['gapless', 'mpv'].includes(snapshot.kind) &&
-        snapshot.trackId === state.currentTrackId
-      ) {
+      if (recoveredFromBuffering && state.currentTrackId !== null) {
         void gaplessSession.refresh(state.currentTrackId)
       }
     },
     onEnded: (nextTrackId) => {
-      effectivePlayTracker.end(true)
-      listeningProgress?.finish(state.duration)
       void commitBoundary(nextTrackId).catch(setPlaybackError)
     },
     onError: (error) => {
@@ -231,8 +225,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       listeningProgress?.setBuffering(buffering)
     },
   }
-  const createAudioRuntime = deps.createAudioRuntime ?? createPlaybackAudioRuntime
-  const audioRuntime: PlaybackAudioRuntime = createAudioRuntime(audioCallbacks)
+  const audioRuntime: PlaybackAudioRuntime = deps.createAudioRuntime(audioCallbacks)
 
   audioRuntime.setVolume(state.volume, state.isMuted)
 
@@ -305,7 +298,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     state.currentIndex = queue.findIndex((t) => t.id === track.id)
     state.currentTrack = playbackTrack(track)
     state.currentTrackId = track.id
-    state.selectedTrackId = track.id
     state.currentTime = 0
     state.duration = duration
     state.error = null
@@ -313,28 +305,66 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
 
   function applyTransitionPlan(plan: PlaybackTransitionPlan): void {
     navigationSession.applyPlan(plan, state.currentTrack, state.queue)
-    effectivePlayTracker.end()
-    listeningProgress?.end()
     commitCurrentTrack(plan.track, plan.queue, audioRuntime.getSnapshot().duration)
     effectivePlayTracker.start(plan.track.id)
     listeningProgress?.start(plan.track.id)
   }
 
+  function resolveNavigationAdvance(trigger: PlaybackAdvanceTrigger, isCurrent: () => boolean) {
+    return state.playbackMode === 'album-shuffle'
+      ? resolveAlbumAdvance(trigger, isCurrent)
+      : navigationSession.resolveAdvance(state, transitionSource, trigger)
+  }
+
+  async function resolveAlbumAdvance(
+    trigger: PlaybackAdvanceTrigger,
+    isCurrent: () => boolean,
+  ): Promise<PlaybackAdvanceDecision> {
+    while (isCurrent()) {
+      const pending = metadataSync.pendingRefresh()
+      if (pending) {
+        await pending
+        continue
+      }
+      const revision = navigationSession.albumGroupingRevision
+      let deferredAlbumSelection = false
+      const canSelectAlbum = () => {
+        deferredAlbumSelection = metadataSync.hasPendingRefresh()
+        return (
+          isCurrent() &&
+          revision === navigationSession.albumGroupingRevision &&
+          !deferredAlbumSelection
+        )
+      }
+      let decision: PlaybackAdvanceDecision | { kind: 'error'; cause: unknown }
+      try {
+        decision = await navigationSession.resolveAdvance(
+          state,
+          transitionSource,
+          trigger,
+          Math.random,
+          canSelectAlbum,
+        )
+      } catch (cause) {
+        decision = { kind: 'error', cause }
+      }
+      // Keep an already chosen song on display-only edits. A changed grouping
+      // requires a new lookup after the refreshed copies are available.
+      while (isCurrent() && metadataSync.hasPendingRefresh()) await metadataSync.pendingRefresh()
+      if (!isCurrent()) break
+      if (deferredAlbumSelection || revision !== navigationSession.albumGroupingRevision) continue
+      if (decision.kind === 'error') throw decision.cause
+      return decision
+    }
+    return { kind: 'noop' }
+  }
+
   async function resolveTransitionPlan(
     fromTrackId: number,
+    isCurrent: () => boolean,
   ): Promise<PlaybackTransitionPlan | null> {
     if (state.currentTrackId !== fromTrackId) return null
-    const decision = await navigationSession.resolveAdvance(
-      {
-        queue: state.queue,
-        currentIndex: state.currentIndex,
-        currentTrackId: state.currentTrackId,
-        currentTrack: state.currentTrack,
-        playbackMode: state.playbackMode,
-      },
-      transitionSource,
-      'gapless-prefetch',
-    )
+    const decision = await resolveNavigationAdvance('gapless-prefetch', isCurrent)
     return decision.kind === 'play' ? preparePlaybackPlan(decision.plan) : null
   }
 
@@ -353,7 +383,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     }),
     resolvePlan: resolveTransitionPlan,
     filterPlan: filterMissingFromPlan,
-    resolveAudioUrl,
   })
 
   function invalidateNavigationDecision(resetContext = false): void {
@@ -365,6 +394,8 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   async function commitBoundary(nextTrackId: number | null): Promise<void> {
     const boundary = gaplessSession.acceptBoundary(nextTrackId)
     if (boundary.kind === 'ignore') return
+    effectivePlayTracker.end(true)
+    listeningProgress?.finish(state.duration)
     seekRequests.invalidate()
     if (boundary.kind === 'entered') {
       if (missingTrackIds.has(boundary.plan.track.id)) {
@@ -390,6 +421,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       if (!pausedByUser) void gaplessSession.refresh(plan.track.id)
       return
     }
+    state.isPlaying = false
     if (pausedByUser) return
     await advanceTrack('natural-ended')
   }
@@ -429,17 +461,16 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       commitCurrentTrack(queue[index], queue, 0)
       state.isPlaying = false
 
-      const audioUrl = await resolveAudioUrl(trackId)
-
-      if (!playbackRequests.isCurrent(pendingToken)) {
-        return
-      }
+      let preferGapless: boolean
+      let source: PlaybackSource
+      do {
+        preferGapless = gaplessPlaybackEnabled.value
+        source = await audioRuntime.prepareStart(trackId, preferGapless)
+        if (!playbackRequests.isCurrent(pendingToken)) return
+      } while (preferGapless !== gaplessPlaybackEnabled.value)
 
       effectivePlayTracker.start(trackId)
-      await audioRuntime.start(trackId, audioUrl.url, {
-        decodeProbe: audioUrl.decodeProbe,
-        preferGapless: gaplessPlaybackEnabled.value,
-      })
+      await audioRuntime.start(trackId, source, { preferGapless })
 
       if (!playbackRequests.isCurrent(pendingToken)) {
         return
@@ -451,9 +482,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       effectivePlayTracker.updateDuration()
       effectivePlayTracker.setPlaying(snapshot.trackId === trackId && snapshot.isPlaying)
       listeningProgress?.start(trackId)
-      if (snapshot.kind === 'gapless' || snapshot.kind === 'mpv') {
-        void gaplessSession.refresh(trackId)
-      }
+      void gaplessSession.refresh(trackId)
     } catch (err) {
       if (!playbackRequests.isCurrent(pendingToken)) {
         return
@@ -470,65 +499,76 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
 
   // --- Mode-aware advance ---
 
+  async function applyAdvanceDecision(
+    decision: PlaybackAdvanceDecision,
+    trigger: PlaybackAdvanceTrigger,
+    pendingToken: PlaybackRequestToken,
+  ): Promise<void> {
+    if (decision.kind === 'noop') return
+    if (decision.kind === 'stop') {
+      effectivePlayTracker.end()
+      listeningProgress?.end()
+      audioRuntime.pause()
+      state.isPlaying = false
+      if (decision.resetTime) state.currentTime = 0
+      return
+    }
+
+    const plan = preparePlaybackPlan(decision.plan)
+    if (
+      state.playbackMode === 'repeat-one' &&
+      trigger === 'natural-ended' &&
+      audioRuntime.getSnapshot().kind === 'html-audio'
+    ) {
+      playbackRequests.transition(pendingToken, 'resuming')
+      await audioRuntime.seek(0)
+      if (!playbackRequests.isCurrent(pendingToken)) return
+      state.currentTime = 0
+      effectivePlayTracker.start(plan.track.id)
+      listeningProgress?.start(plan.track.id)
+      await audioRuntime.resume()
+      return
+    }
+
+    navigationSession.applyPlan(plan, state.currentTrack, state.queue)
+    await playTrackFromResolvedQueue(
+      plan.queue,
+      plan.track.id,
+      { recordHistory: false },
+      pendingToken,
+    )
+  }
+
   async function advanceTrack(trigger: PlaybackAdvanceTrigger): Promise<void> {
     const pendingToken = playbackRequests.begin('planning')
-    pausedByUser = false
+    const skippedMissing = new Set<number>()
     try {
-      const decision = await navigationSession.resolveAdvance(
-        {
-          queue: state.queue,
-          currentIndex: state.currentIndex,
-          currentTrackId: state.currentTrackId,
-          currentTrack: state.currentTrack,
-          playbackMode: state.playbackMode,
-        },
-        transitionSource,
-        trigger,
-      )
-      if (!playbackRequests.isCurrent(pendingToken)) return
-
-      if (decision.kind === 'noop') {
-        return
-      }
-
-      if (decision.kind === 'stop') {
-        effectivePlayTracker.end()
-        listeningProgress?.end()
-        audioRuntime.pause()
-        state.isPlaying = false
-        if (decision.resetTime) {
-          state.currentTime = 0
+      for (;;) {
+        const planningQueue = state.queue
+        let decision: PlaybackAdvanceDecision | { kind: 'error'; cause: unknown }
+        try {
+          decision = await resolveNavigationAdvance(trigger, () =>
+            playbackRequests.isCurrent(pendingToken),
+          )
+        } catch (cause) {
+          decision = { kind: 'error', cause }
         }
-        return
-      }
-
-      if (decision.kind === 'play') {
-        const plan = preparePlaybackPlan(decision.plan)
-        const snapshot = audioRuntime.getSnapshot()
-        if (
-          state.playbackMode === 'repeat-one' &&
-          trigger === 'natural-ended' &&
-          snapshot.kind === 'html-audio'
-        ) {
-          playbackRequests.transition(pendingToken, 'resuming')
-          await audioRuntime.seek(0)
-          if (!playbackRequests.isCurrent(pendingToken)) return
-          state.currentTime = 0
-          effectivePlayTracker.start(state.currentTrackId!)
-          listeningProgress?.start(state.currentTrackId!)
-          await audioRuntime.resume()
+        if (!playbackRequests.isCurrent(pendingToken)) return
+        if (decision.kind === 'error') {
+          if (planningQueue !== state.queue) continue
+          // Selecting the next song has not taken ownership of the audio transport.
+          state.error =
+            decision.cause instanceof Error ? decision.cause.message : String(decision.cause)
           return
         }
-
-        navigationSession.applyPlan(plan, state.currentTrack, state.queue)
-        await playTrackFromResolvedQueue(
-          plan.queue,
-          plan.track.id,
-          {
-            recordHistory: false,
-          },
-          pendingToken,
-        )
+        if (decision.kind === 'play' && !filterMissingFromPlan(decision.plan)) {
+          const missingId = decision.plan.track.id
+          if (skippedMissing.has(missingId)) return
+          skippedMissing.add(missingId)
+          continue
+        }
+        await applyAdvanceDecision(decision, trigger, pendingToken)
+        return
       }
     } catch (err) {
       if (playbackRequests.isCurrent(pendingToken)) setPlaybackError(err)
@@ -539,20 +579,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
 
   // --- Actions ---
 
-  function selectTrack(trackId: number): void {
-    state.selectedTrackId = trackId
-  }
-
-  async function resolveAudioUrl(trackId: number) {
-    const result = await deps.getAudioUrl(trackId)
-
-    if (!result?.url) {
-      throw new Error('Audio file is unavailable')
-    }
-
-    return result
-  }
-
   function setPlaybackMode(mode: PlaybackMode): void {
     if (state.playbackMode === mode) return
     commandRevision.value += 1
@@ -560,11 +586,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     invalidateNavigationDecision(true)
     state.playbackMode = mode
     navigationSession.setMode(mode)
-    if (
-      ['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) &&
-      state.currentTrackId &&
-      state.isPlaying
-    ) {
+    if (state.currentTrackId && state.isPlaying) {
       void gaplessSession.refresh(state.currentTrackId)
     }
   }
@@ -577,11 +599,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       return
     }
 
-    if (
-      ['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) &&
-      state.currentTrackId &&
-      state.isPlaying
-    ) {
+    if (state.currentTrackId && state.isPlaying) {
       void gaplessSession.refresh(state.currentTrackId)
     }
   }
@@ -617,7 +635,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     queueSession.value = { id: ++nextQueueSessionId, source: options?.source ?? 'default' }
     if (options?.replaceHistory) navigationSession.clearHistory()
     if (options?.playbackMode) {
-      gaplessSession.cancelPreload()
       state.playbackMode = options.playbackMode
       navigationSession.setMode(options.playbackMode)
     }
@@ -629,6 +646,13 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
         shuffleCycle: options?.shuffleCycle,
       },
     })
+  }
+
+  async function playTrackInCurrentQueue(trackId: number): Promise<void> {
+    if (!state.queue.some((track) => track.id === trackId)) return
+    commandRevision.value += 1
+    navigationSession.jumpWithinQueue(state, trackId)
+    await playTrackFromResolvedQueue(state.queue, trackId, { recordHistory: false })
   }
 
   function replaceCurrentPlaybackQueue(options: ReplaceCurrentPlaybackQueueOptions): boolean {
@@ -658,11 +682,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       shuffleCycle: options.shuffleCycle,
     })
 
-    if (
-      ['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) &&
-      state.currentTrackId &&
-      state.isPlaying
-    ) {
+    if (state.currentTrackId && state.isPlaying) {
       void gaplessSession.refresh(state.currentTrackId)
     }
 
@@ -682,9 +702,9 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     commandRevision.value += 1
     invalidateNavigationDecision()
     queueSession.value = null
-    state.queue = insertion.queue
+    state.queue = playbackQueue(insertion.queue)
     state.currentIndex = insertion.currentIndex
-    if (['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) && state.currentTrackId) {
+    if (state.currentTrackId) {
       void gaplessSession.refresh(state.currentTrackId)
     }
   }
@@ -702,9 +722,9 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     commandRevision.value += 1
     invalidateNavigationDecision()
     queueSession.value = null
-    state.queue = insertion.queue
+    state.queue = playbackQueue(insertion.queue)
     state.currentIndex = insertion.currentIndex
-    if (['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) && state.currentTrackId) {
+    if (state.currentTrackId) {
       void gaplessSession.refresh(state.currentTrackId)
     }
   }
@@ -731,9 +751,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
         return
       }
 
-      if (['gapless', 'mpv'].includes(snapshot.kind) && state.currentTrackId) {
-        void gaplessSession.refresh(state.currentTrackId)
-      }
+      void gaplessSession.refresh(track.id)
     } catch (err) {
       if (!playbackRequests.isCurrent(pendingToken) || state.currentTrackId !== track.id) {
         return
@@ -845,9 +863,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       await audioRuntime.seek(time)
       if (!isCurrentSeek()) return
       state.currentTime = time
-      if (!pausedByUser && ['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind)) {
-        void gaplessSession.refresh(trackId)
-      }
+      void gaplessSession.refresh(trackId)
     } catch (error) {
       if (isCurrentSeek()) setPlaybackError(error)
     } finally {
@@ -912,26 +928,31 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     state.error = null
   }
 
-  function filterMissingFromPlan(plan: PlaybackTransitionPlan): PlaybackTransitionPlan | null {
-    if (missingTrackIds.has(plan.track.id)) return null
-    return {
-      ...plan,
-      queue: plan.queue.filter((track) => !missingTrackIds.has(track.id)),
-      nextShuffleCycle: plan.nextShuffleCycle
-        ? {
-            ...plan.nextShuffleCycle,
-            remaining: plan.nextShuffleCycle.remaining.filter((id) => !missingTrackIds.has(id)),
-          }
-        : undefined,
-      nextAlbumShuffleContext: plan.nextAlbumShuffleContext
-        ? {
-            ...plan.nextAlbumShuffleContext,
-            tracks: plan.nextAlbumShuffleContext.tracks.filter(
-              (track) => !missingTrackIds.has(track.id),
-            ),
-          }
-        : plan.nextAlbumShuffleContext,
+  function pruneMissingFromPlan(
+    plan: PlaybackTransitionPlan,
+    removeMissing: (queue: PlaybackTrack[]) => PlaybackTrack[],
+  ): void {
+    const previousQueue = plan.queue
+    plan.queue = removeMissing(previousQueue)
+    const album = plan.nextAlbumShuffleContext
+    if (album) {
+      const tracks = album.tracks === previousQueue ? plan.queue : removeMissing(album.tracks)
+      if (tracks !== album.tracks) plan.nextAlbumShuffleContext = { ...album, tracks }
     }
+    const cycle = plan.nextShuffleCycle
+    if (cycle && cycle.remaining.some((id) => missingTrackIds.has(id))) {
+      plan.nextShuffleCycle = {
+        ...cycle,
+        remaining: cycle.remaining.filter((id) => !missingTrackIds.has(id)),
+      }
+    }
+  }
+
+  function filterMissingFromPlan(plan: PlaybackTransitionPlan): PlaybackTransitionPlan | null {
+    if (missingTrackIds.size === 0) return plan
+    if (missingTrackIds.has(plan.track.id)) return null
+    pruneMissingFromPlan(plan, removeMissing)
+    return plan
   }
 
   function refreshRelocatedNext(trackIds: number[]): void {
@@ -957,7 +978,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     state.currentIndex = -1
     state.currentTrack = null
     state.currentTrackId = null
-    state.selectedTrackId = null
     state.currentTime = 0
     state.duration = 0
     state.isPlaying = false
@@ -968,18 +988,28 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     const missingIds = new Set(trackIds)
     if (missingIds.size === 0) return
 
+    const previousSize = missingTrackIds.size
     for (const id of missingIds) missingTrackIds.add(id)
-    playbackRequests.invalidatePlanning()
+    if (missingTrackIds.size !== previousSize) {
+      removeMissing = createMissingTrackFilter(missingTrackIds, playbackQueue)
+    }
     const preparingPlan = gaplessSession.getPreparingPlan()
     const nextMissing = preparingPlan !== null && missingIds.has(preparingPlan.track.id)
-    const queueChanged = state.queue.some((track) => missingIds.has(track.id))
-    const retainedPlan = preparingPlan && filterMissingFromPlan(preparingPlan)
-    if (nextMissing) invalidateNavigationDecision()
+    const remainingQueue = removeMissing(state.queue)
+    const queueChanged = state.queue !== remainingQueue
+    gaplessSession.visitPlans((plan) => pruneMissingFromPlan(plan, removeMissing))
+    // A boundary can start resolving the next plan just before the library event.
+    // Supersede that lookup so the shortened queue gets its own preparation.
+    if (nextMissing || (queueChanged && gaplessSession.isResolvingPlan())) {
+      gaplessSession.navigationChanged()
+      gaplessSession.cancelPreload()
+    }
     const { currentTrackMissing } = navigationSession.removeMissingTracks(
       missingIds,
       state.currentTrackId,
+      removeMissing,
     )
-    state.queue = state.queue.filter((track) => !missingIds.has(track.id))
+    if (queueChanged) state.queue = remainingQueue
 
     if (currentTrackMissing) {
       stopMissingCurrentTrack()
@@ -989,20 +1019,85 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     state.currentIndex = state.currentTrackId
       ? state.queue.findIndex((track) => track.id === state.currentTrackId)
       : -1
+    if (state.currentTrackId && state.isPlaying && (nextMissing || queueChanged)) {
+      void gaplessSession.refresh(state.currentTrackId)
+    }
+  }
+
+  function refreshAlbumGrouping(changedAlbums: ReadonlySet<string | null>): void {
+    navigationSession.invalidateAlbumGrouping('all')
+    if (state.playbackMode !== 'album-shuffle') return
+    gaplessSession.visitPlans((plan) => {
+      if (plan.nextAlbumShuffleContext && changedAlbums.has(getAlbumIdentity(plan.track))) {
+        plan.nextAlbumShuffleContext = null
+      }
+    })
+    const prepared = gaplessSession.getPreparingPlan()
     if (
-      ['gapless', 'mpv'].includes(audioRuntime.getSnapshot().kind) &&
-      state.currentTrackId &&
-      state.isPlaying &&
-      (nextMissing || queueChanged) &&
-      audioRuntime.getSnapshot().trackId === state.currentTrackId
-    ) {
-      void gaplessSession.refresh(state.currentTrackId, retainedPlan ?? undefined)
+      prepared &&
+      state.currentTrack &&
+      !changedAlbums.has(getAlbumIdentity(state.currentTrack)) &&
+      !changedAlbums.has(getAlbumIdentity(prepared.track))
+    )
+      return
+    gaplessSession.navigationChanged(true)
+    gaplessSession.cancelPreload()
+    if (state.currentTrackId !== null && state.isPlaying) {
+      void gaplessSession.refresh(state.currentTrackId)
+    }
+  }
+
+  async function refreshCatalogAlbumMembership(unownedIds: ReadonlySet<number>): Promise<void> {
+    if (!unownedIds.size) return
+    const resolving = gaplessSession.isResolvingPlan()
+    const catalogAlbum =
+      state.playbackMode === 'album-shuffle' && navigationSession.getShuffleTrackPool() === null
+    // Unseen members can enter a database album but never enter a scoped playlist.
+    navigationSession.invalidateAlbumGrouping('catalog')
+    if (!catalogAlbum) return
+    // A decoder can already have entered a submitted album. Retain its queue
+    // and history, but do not reinstall an unverified cached membership.
+    gaplessSession.visitPlans((plan) => {
+      if (plan.nextAlbumShuffleContext) plan.nextAlbumShuffleContext = null
+    })
+    if (resolving) {
+      gaplessSession.navigationChanged(true)
+      gaplessSession.cancelPreload()
+      if (state.currentTrackId !== null && state.isPlaying)
+        void gaplessSession.refresh(state.currentTrackId)
+      return
+    }
+    const prepared = gaplessSession.getPreparingPlan()
+    const current = state.currentTrack
+    if (!current || !unownedIds.size || !prepared || prepared.consumeQueued) return
+    const albums =
+      getAlbumIdentity(current) === getAlbumIdentity(prepared.track)
+        ? [current]
+        : [current, prepared.track]
+    try {
+      // Only a song newly joining either album can affect this submitted choice.
+      // Keep overlapping notifications valid while the same preparation owns it.
+      const groups = await Promise.all(
+        albums.map((track) => {
+          const key = getAlbumKey(track)
+          return key ? deps.getAlbumTracks(key) : null
+        }),
+      )
+      if (gaplessSession.getPreparingPlan() !== prepared) return
+      if (!groups.some((group) => group?.tracks.some((track) => unownedIds.has(track.id)))) return
+      gaplessSession.navigationChanged(true)
+      gaplessSession.cancelPreload()
+      void gaplessSession.refresh(current.id)
+    } catch {
+      if (gaplessSession.getPreparingPlan() === prepared) gaplessSession.cancelPreload()
     }
   }
 
   const metadataSync = createPlaybackMetadataSync({
     getPlaybackTrack: deps.getPlaybackTrack && ((id) => deps.getPlaybackTrack!(id)),
     diagnostics: deps.diagnostics,
+    onAlbumGroupingChanged: refreshAlbumGrouping,
+    onCatalogRefresh: (unownedIds) => void refreshCatalogAlbumMembership(unownedIds),
     visitTargets: (visit, visitQueue) => {
       if (state.currentTrack) visit(state.currentTrack)
       visitQueue(state.queue)
@@ -1016,21 +1111,31 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   })
 
   const unsubscribeLibraryChanged = deps.onLibraryChanged((event) => {
-    if (event.reason === 'metadata-refresh' || event.reason === 'file-change')
+    if (event.reason === 'metadata-refresh' || event.reason === 'file-change') {
       void metadataSync.refresh(event.trackIds)
+    }
     if (event.reason === 'play-stats-reset') {
       effectivePlayTracker.discardPendingRecords()
       listeningProgress?.discardPendingRecords()
     }
     if (event.reason === 'track-missing') removeMissingTracksFromPlayback(event.trackIds)
     if (['track-added', 'track-restored', 'track-relocated'].includes(event.reason)) {
+      const previousSize = missingTrackIds.size
       for (const id of event.trackIds) missingTrackIds.delete(id)
+      if (missingTrackIds.size !== previousSize) {
+        removeMissing = createMissingTrackFilter(missingTrackIds, playbackQueue)
+      }
     }
     if (event.reason === 'track-relocated') refreshRelocatedNext(event.trackIds)
   })
 
   const unsubscribeShutdown = deps.onPrepareShutdown?.(async () => {
-    await listeningProgress?.shutdown()
+    const results = await Promise.allSettled([
+      effectivePlayTracker.shutdown(),
+      listeningProgress?.shutdown(),
+    ])
+    const failure = results.find((result) => result.status === 'rejected')
+    if (failure) throw failure.reason
   })
 
   function dispose(): void {
@@ -1060,9 +1165,9 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     softTransitionDurationSeconds,
     effectivePlayThresholdPercent,
     isPlaybackPending: playbackRequests.pending,
-    selectTrack,
     playTrackFromQueue,
     replaceCurrentPlaybackQueue,
+    playTrackInCurrentQueue,
     insertTrackAfterCurrent,
     insertTracksAfterCurrent,
     setPlaybackMode,

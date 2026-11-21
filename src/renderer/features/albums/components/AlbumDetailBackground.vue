@@ -48,7 +48,8 @@ const tone = computed(() => getAlbumColorPreference(props.anchors))
 
 <style scoped>
 .album-detail-background {
-  --auralis-artwork-background-fallback: var(--album-detail-main, var(--auralis-main-bg));
+  --album-surface-color: var(--album-detail-main, var(--auralis-main-bg));
+  --auralis-artwork-background-fallback: var(--album-surface-color);
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -56,6 +57,12 @@ const tone = computed(() => getAlbumColorPreference(props.anchors))
   pointer-events: none;
   isolation: isolate;
   background: var(--auralis-artwork-background-fallback);
+  transition: --album-surface-color 650ms ease;
+}
+
+:is(.album-navigation-instant, .album-palette-instant, [data-reduced-motion='true'])
+  .album-detail-background {
+  --auralis-artwork-background-fallback: var(--album-detail-main, var(--auralis-main-bg));
 }
 
 .album-detail-background-tone {

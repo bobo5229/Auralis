@@ -2,6 +2,32 @@ import type { AlbumShuffleContext, PlaybackTrack, ShuffleCycle } from '../types'
 
 const DEFAULT_HISTORY_LIMIT = 100
 
+function filterMissingTracks(
+  queue: PlaybackTrack[],
+  missingIds: ReadonlySet<number>,
+): PlaybackTrack[] {
+  return queue.some((track) => missingIds.has(track.id))
+    ? queue.filter((track) => !missingIds.has(track.id))
+    : queue
+}
+
+/** Playback replaces queues on membership changes. Recreate this filter when missing IDs change. */
+export function createMissingTrackFilter(
+  missingIds: ReadonlySet<number>,
+  ownQueue?: (queue: PlaybackTrack[]) => PlaybackTrack[],
+) {
+  const replacements = new WeakMap<PlaybackTrack[], PlaybackTrack[]>()
+  return (queue: PlaybackTrack[]): PlaybackTrack[] => {
+    const cached = replacements.get(queue)
+    if (cached) return cached
+    const filtered = filterMissingTracks(queue, missingIds)
+    const result = filtered !== queue && ownQueue ? ownQueue(filtered) : filtered
+    replacements.set(queue, result)
+    if (result !== queue) replacements.set(result, result)
+    return result
+  }
+}
+
 export interface PlaybackHistoryContext {
   queue: PlaybackTrack[]
   albumShuffleContext: AlbumShuffleContext
@@ -44,6 +70,12 @@ export class PlaybackHistory {
     this.entries = []
   }
 
+  invalidateAlbumGrouping(catalogOnly: boolean): void {
+    for (const entry of this.entries) {
+      if (!catalogOnly || entry.shuffleTrackPool === null) entry.albumShuffleContext = null
+    }
+  }
+
   visitTracks(
     visit: (track: PlaybackTrack) => void,
     visitQueue: (queue: PlaybackTrack[]) => void,
@@ -56,20 +88,11 @@ export class PlaybackHistory {
     }
   }
 
-  removeTracks(trackIds: ReadonlySet<number>): void {
+  removeTracks(
+    trackIds: ReadonlySet<number>,
+    removeMissing = createMissingTrackFilter(trackIds),
+  ): void {
     if (trackIds.size === 0) return
-    // Many history entries share the same catalog queue. Filter each source
-    // once and retain that sharing across every nested playback context.
-    const filteredQueues = new Map<PlaybackTrack[], PlaybackTrack[]>()
-    const removeMissing = (queue: PlaybackTrack[]): PlaybackTrack[] => {
-      const cached = filteredQueues.get(queue)
-      if (cached) return cached
-      const filtered = queue.some((track) => trackIds.has(track.id))
-        ? queue.filter((track) => !trackIds.has(track.id))
-        : queue
-      filteredQueues.set(queue, filtered)
-      return filtered
-    }
     this.entries = this.entries
       .filter((entry) => !trackIds.has(entry.track.id))
       .map((entry) => ({

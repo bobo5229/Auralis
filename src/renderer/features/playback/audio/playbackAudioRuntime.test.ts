@@ -180,6 +180,26 @@ describe('PlaybackAudioRuntime', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('a direct Web start unloads its predecessor and releases its lease exactly once', async () => {
+    const release = vi.fn()
+    const unload = vi.spyOn(testAudio, 'load')
+    const runtime = createPlaybackAudioRuntime(callbacks, {
+      audio: testAudio as unknown as HTMLAudioElement,
+      acquireReadLease: async (id) => ({ leaseId: String(id) }),
+      releaseReadLease: release,
+    })
+    await runtime.start(1, 'audio://1', { preferGapless: false })
+    await runtime.start(2, 'audio://2', { preferGapless: false })
+    expect(unload).toHaveBeenCalledOnce()
+    expect(release).toHaveBeenCalledExactlyOnceWith('1')
+    expect(testAudio.src).toBe('audio://2')
+    runtime.clear()
+    runtime.clear()
+    expect(unload).toHaveBeenCalledTimes(2)
+    expect(release.mock.calls).toEqual([['1'], ['2']])
+    runtime.dispose()
+  })
+
   it('keeps sampling buffered playback after a fetch stall until playback actually waits', async () => {
     const runtime = createPlaybackAudioRuntime(callbacks, {
       audio: testAudio as unknown as HTMLAudioElement,
@@ -485,6 +505,8 @@ describe('PlaybackAudioRuntime', () => {
     })
 
     const { GaplessAudioEngine } = await import('./gaplessAudioEngine')
+    const cancelDecode = vi.spyOn(GaplessAudioEngine.prototype, 'cancel')
+    const unload = vi.spyOn(testAudio, 'load')
     vi.spyOn(GaplessAudioEngine.prototype, 'start')
       .mockImplementationOnce(() => gaplessPromiseA)
       .mockResolvedValueOnce(true)
@@ -508,6 +530,9 @@ describe('PlaybackAudioRuntime', () => {
     const snapshot = runtime.getSnapshot()
     expect(snapshot.kind).toBe('gapless')
     expect(snapshot.trackId).toBe(2)
+    expect(cancelDecode).toHaveBeenCalledOnce()
+    expect(unload).not.toHaveBeenCalled()
+    cancelDecode.mockRestore()
   })
 
   it.each([true, false])(

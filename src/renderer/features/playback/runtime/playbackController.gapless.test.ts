@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { toRaw } from 'vue'
 import { createPlaybackController } from './playbackController'
 import type { PlaybackDependencies } from './playbackDependencies'
 import type {
@@ -38,7 +39,10 @@ function setup(sourceTracks?: PlaybackTrack[]) {
     isPlaying: false,
     hasCurrentData: false,
   }
+  const prepareSource = vi.fn(async (id: number) => ({ url: `audio://${id}` }))
   const runtime = {
+    prepareStart: prepareSource,
+    prepareNext: prepareSource,
     start: vi.fn(async (trackId: number) => {
       snapshot = {
         kind: 'mpv',
@@ -76,7 +80,6 @@ function setup(sourceTracks?: PlaybackTrack[]) {
       artworkCacheKey: null,
       durationSeconds: 10,
     })),
-    getAudioUrl: vi.fn(async (trackId: number) => ({ url: `audio://${trackId}` })),
     getRandomTrack: vi.fn(async () => tracks[1]),
     getAlbumTracks: vi.fn(async () => ({
       albumArtist: 'Artist',
@@ -166,7 +169,432 @@ function setup(sourceTracks?: PlaybackTrack[]) {
   }
 }
 
+function setupAlbumCatalog() {
+  const catalog = [1, 2, 3, 4, 5].map((id) => ({
+    id,
+    title: String(id),
+    album: id === 5 ? 'B' : 'A',
+    artist: 'Artist',
+    albumArtist: 'Artist',
+    durationSeconds: 10,
+    artworkCacheKey: null,
+  }))
+  const test = setup(catalog.map((track) => ({ ...track })))
+  const album = (name: string) => ({
+    albumArtist: 'Artist',
+    album: name,
+    tracks: catalog.filter((track) => track.album === name).map((track) => ({ ...track })),
+  })
+  vi.mocked(test.deps.getPlaybackTrack!).mockImplementation(async (id) => ({
+    ...catalog.find((track) => track.id === id)!,
+  }))
+  vi.mocked(test.deps.getAlbumTracks).mockImplementation(async (key) => album(key.album))
+  vi.mocked(test.deps.getRandomAlbumTracks).mockImplementation(async (key) =>
+    album(key?.album === 'A' ? 'B' : 'A'),
+  )
+  const moveThirdTrack = () => {
+    catalog[2].album = 'B'
+    test.changed('metadata-refresh', [3])
+  }
+  return { ...test, catalog, album, moveThirdTrack }
+}
+
+describe('album shuffle after a catalog metadata edit', () => {
+  it.each(['manual', 'gapless'])(
+    'waits for the new current album during a %s catalog lookup',
+    async (operation) => {
+      const t = setupAlbumCatalog()
+      const albumLookup = deferred<ReturnType<typeof t.album>>()
+      const refreshed = deferred<PlaybackTrack>()
+      try {
+        t.catalog[2].album = 'B'
+        t.catalog[3].album = 'C'
+        t.catalog[4].album = 'C'
+        t.api.setGaplessPlaybackEnabled(false)
+        await t.api.playTrackFromQueue(t.album('A').tracks, 1, { playbackMode: 'album-shuffle' })
+        vi.mocked(t.deps.getAlbumTracks).mockReturnValueOnce(albumLookup.promise)
+        vi.mocked(t.deps.getRandomAlbumTracks).mockResolvedValue(t.album('C'))
+        const next =
+          operation === 'manual' ? t.api.playNext() : t.api.setGaplessPlaybackEnabled(true)
+        await vi.waitFor(() => expect(t.deps.getAlbumTracks).toHaveBeenCalledOnce())
+        vi.mocked(t.deps.getPlaybackTrack!).mockReturnValueOnce(refreshed.promise)
+        t.catalog[0].album = 'B'
+        t.changed('metadata-refresh', [1])
+        albumLookup.resolve(t.album('A'))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(t.deps.getAlbumTracks).toHaveBeenCalledOnce()
+        expect(t.deps.getRandomAlbumTracks).not.toHaveBeenCalled()
+        expect(t.api.state.currentTrackId).toBe(1)
+        refreshed.resolve({ ...t.catalog[0] })
+        await next
+        if (operation === 'manual') expect(t.api.state.currentTrackId).toBe(3)
+        else await vi.waitFor(() => expect(t.nextId()).toBe(3))
+        expect(t.deps.getRandomAlbumTracks).not.toHaveBeenCalled()
+      } finally {
+        refreshed.resolve(t.catalog[0])
+        albumLookup.resolve(t.album('A'))
+        t.dispose()
+      }
+    },
+  )
+
+  it.each(['library', 'playlist'])(
+    'uses the newest pending candidate edit in the %s scope',
+    async (scope) => {
+      const t = setupAlbumCatalog()
+      const older = deferred<PlaybackTrack>()
+      const newer = deferred<PlaybackTrack>()
+      try {
+        t.api.setGaplessPlaybackEnabled(false)
+        await t.api.playTrackFromQueue(t.tracks, 1, {
+          playbackMode: 'album-shuffle',
+          shufflePool: scope === 'playlist' ? t.tracks : undefined,
+        })
+        await t.api.playNext()
+        expect(t.api.state.currentTrackId).toBe(2)
+        vi.mocked(t.deps.getPlaybackTrack!)
+          .mockReturnValueOnce(older.promise)
+          .mockReturnValueOnce(newer.promise)
+        t.changed('metadata-refresh', [3])
+        const next = t.api.playNext()
+        t.moveThirdTrack()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(t.api.state.currentTrackId).toBe(2)
+        newer.resolve({ ...t.catalog[2] })
+        await next
+        expect(t.api.state.currentTrackId).toBe(4)
+        older.resolve({ ...t.catalog[2], album: 'A' })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(t.api.state.queue.map(({ id }) => id)).toEqual([1, 2, 4])
+      } finally {
+        older.resolve(t.catalog[2])
+        newer.resolve(t.catalog[2])
+        t.dispose()
+      }
+    },
+  )
+
+  it('continues natural playback after an owned metadata lookup fails', async () => {
+    const t = setupAlbumCatalog()
+    const refreshed = deferred<void>()
+    try {
+      t.api.setGaplessPlaybackEnabled(false)
+      await t.api.playTrackFromQueue(t.tracks, 1, { playbackMode: 'album-shuffle' })
+      vi.mocked(t.deps.getPlaybackTrack!).mockImplementationOnce(async () => {
+        await refreshed.promise
+        throw new Error('metadata unavailable')
+      })
+      t.changed('metadata-refresh', [5])
+      t.naturalEnded()
+      refreshed.resolve()
+      await vi.waitFor(() => expect(t.api.state.currentTrackId).toBe(2))
+      expect(t.deps.diagnostics.warn).toHaveBeenCalled()
+    } finally {
+      refreshed.resolve()
+      t.dispose()
+    }
+  })
+
+  it.each(['manual', 'gapless'])(
+    'abandons the waiting %s lookup when another song starts',
+    async (operation) => {
+      const t = setupAlbumCatalog()
+      const refreshed = deferred<PlaybackTrack>()
+      try {
+        t.api.setGaplessPlaybackEnabled(false)
+        await t.api.playTrackFromQueue(t.tracks, 1, { playbackMode: 'album-shuffle' })
+        vi.mocked(t.deps.getPlaybackTrack!).mockReturnValueOnce(refreshed.promise)
+        t.changed('metadata-refresh', [1])
+        const next =
+          operation === 'manual' ? t.api.playNext() : t.api.setGaplessPlaybackEnabled(true)
+        await t.api.playTrackFromQueue(t.tracks, 4, { playbackMode: 'sequential' })
+        refreshed.resolve({ ...t.catalog[0], album: 'C' })
+        await next
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(t.api.state.currentTrackId).toBe(4)
+        expect(t.deps.getAlbumTracks).not.toHaveBeenCalled()
+        expect(t.deps.getRandomAlbumTracks).not.toHaveBeenCalled()
+      } finally {
+        refreshed.resolve(t.catalog[0])
+        t.dispose()
+      }
+    },
+  )
+
+  it.each([
+    { scope: 'catalog', gapless: false, next: 3 },
+    { scope: 'catalog', gapless: true, next: 3 },
+    { scope: 'playlist', gapless: false, next: 4 },
+    { scope: 'playlist', gapless: true, next: 4 },
+  ])(
+    'uses the $scope order when an unseen song joins the current album (gapless=$gapless)',
+    async ({ scope, gapless, next }) => {
+      const t = setupAlbumCatalog()
+      try {
+        t.catalog[2].album = 'B'
+        const initial = t.album('A').tracks
+        t.api.setGaplessPlaybackEnabled(false)
+        await t.api.playTrackFromQueue(initial, 1, {
+          playbackMode: 'album-shuffle',
+          shufflePool: scope === 'playlist' ? initial : undefined,
+        })
+        await t.api.playNext()
+        expect(t.api.state.queue.map(({ id }) => id)).toEqual([1, 2, 4])
+        if (gapless) {
+          t.api.setGaplessPlaybackEnabled(true)
+          await vi.waitFor(() => expect(t.nextId()).toBe(4))
+        }
+        t.catalog[2].album = 'A'
+        t.changed('metadata-refresh', [3, 99, 100])
+        if (gapless) {
+          await vi.waitFor(() => expect(t.nextId()).toBe(next))
+          t.boundary(next)
+        } else await t.api.playNext()
+        expect(t.api.state.currentTrackId).toBe(next)
+        expect(t.api.state.queue.map(({ id }) => id)).toEqual(
+          scope === 'catalog' ? [1, 2, 3, 4] : [1, 2, 4],
+        )
+        expect(t.deps.getPlaybackTrack).not.toHaveBeenCalled()
+        if (scope === 'playlist') expect(t.deps.getAlbumTracks).not.toHaveBeenCalled()
+      } finally {
+        t.dispose()
+      }
+    },
+  )
+
+  it('keeps a submitted random album and its full queue on an unrelated catalog edit', async () => {
+    const t = setupAlbumCatalog()
+    try {
+      t.catalog[2].album = 'B'
+      await t.api.playTrackFromQueue(t.album('A').tracks, 4, { playbackMode: 'album-shuffle' })
+      await vi.waitFor(() => expect(t.nextId()).toBe(3))
+      const schedules = t.runtime.scheduleNext.mock.calls.length
+      t.changed('metadata-refresh', [99])
+      await vi.waitFor(() =>
+        expect(t.deps.getAlbumTracks).toHaveBeenCalledWith({ albumArtist: 'Artist', album: 'B' }),
+      )
+      expect(t.deps.getRandomAlbumTracks).toHaveBeenCalledOnce()
+      expect(t.runtime.scheduleNext).toHaveBeenCalledTimes(schedules)
+      t.boundary(3)
+      expect(t.api.state.queue.map(({ id }) => id)).toEqual([3, 5])
+      await vi.waitFor(() => expect(t.nextId()).toBe(5))
+    } finally {
+      t.dispose()
+    }
+  })
+
+  it('keeps an earlier membership check effective when a second unknown edit resolves first', async () => {
+    const t = setupAlbumCatalog()
+    try {
+      t.catalog[2].album = 'B'
+      await t.api.playTrackFromQueue(t.album('A').tracks, 2, { playbackMode: 'album-shuffle' })
+      await vi.waitFor(() => expect(t.nextId()).toBe(4))
+      const check = deferred<ReturnType<typeof t.album>>()
+      vi.mocked(t.deps.getAlbumTracks).mockReturnValueOnce(check.promise)
+      t.catalog[2].album = 'A'
+      t.changed('metadata-refresh', [3])
+      t.changed('metadata-refresh', [98, 99])
+      await vi.waitFor(() => expect(t.deps.getAlbumTracks).toHaveBeenCalledTimes(3))
+      check.resolve(t.album('A'))
+      await vi.waitFor(() => expect(t.nextId()).toBe(3))
+      expect(t.deps.getPlaybackTrack).not.toHaveBeenCalled()
+    } finally {
+      t.dispose()
+    }
+  })
+
+  it('keeps the scheduled track when a display edit preserves its normalized album identity', async () => {
+    const t = setupAlbumCatalog()
+    try {
+      await t.api.playTrackFromQueue(t.tracks, 2, { playbackMode: 'album-shuffle' })
+      await vi.waitFor(() => expect(t.nextId()).toBe(3))
+      const schedules = t.runtime.scheduleNext.mock.calls.length
+      Object.assign(t.catalog[2], { title: 'Edited', album: ' a ', albumArtist: 'ARTIST' })
+      t.changed('metadata-refresh', [3])
+      await vi.waitFor(() => expect(t.api.state.queue[2].title).toBe('Edited'))
+      expect(t.runtime.scheduleNext).toHaveBeenCalledTimes(schedules)
+      expect(t.deps.getAlbumTracks).toHaveBeenCalledOnce()
+    } finally {
+      t.dispose()
+    }
+  })
+
+  it.each(['playlist', 'library'])(
+    'refreshes cached album members in the %s scope',
+    async (scope) => {
+      const t = setupAlbumCatalog()
+      try {
+        t.api.setGaplessPlaybackEnabled(false)
+        const tracks = t.tracks.slice(0, 4)
+        await t.api.playTrackFromQueue(tracks, 1, {
+          playbackMode: 'album-shuffle',
+          shufflePool: scope === 'playlist' ? tracks : undefined,
+        })
+        await t.api.playNext()
+        expect(t.api.state.currentTrackId).toBe(2)
+        t.moveThirdTrack()
+        await vi.waitFor(() => expect(t.api.state.queue[2].album).toBe('B'))
+        await t.api.playNext()
+        expect(t.api.state.currentTrackId).toBe(4)
+        expect(t.api.state.queue.map(({ id }) => id)).toEqual([1, 2, 4])
+        if (scope === 'playlist') expect(t.deps.getAlbumTracks).not.toHaveBeenCalled()
+      } finally {
+        t.dispose()
+      }
+    },
+  )
+
+  it('restores the previous song and recomputes its album membership on Next', async () => {
+    const t = setupAlbumCatalog()
+    try {
+      t.api.setGaplessPlaybackEnabled(false)
+      await t.api.playTrackFromQueue(t.tracks, 1, { playbackMode: 'album-shuffle' })
+      await t.api.playNext()
+      await t.api.playNext()
+      expect(t.api.state.currentTrackId).toBe(3)
+      t.moveThirdTrack()
+      await vi.waitFor(() => expect(t.api.state.currentTrack?.album).toBe('B'))
+      await t.api.playPrevious()
+      expect(t.api.state.currentTrackId).toBe(2)
+      await t.api.playNext()
+      expect(t.api.state.currentTrackId).toBe(4)
+    } finally {
+      t.dispose()
+    }
+  })
+
+  it('supersedes a submitted candidate but adopts its real album if the decoder already entered it', async () => {
+    const t = setupAlbumCatalog()
+    const ack = deferred<boolean>()
+    try {
+      t.api.setGaplessPlaybackEnabled(false)
+      await t.api.playTrackFromQueue(t.tracks.slice(0, 4), 1, { playbackMode: 'album-shuffle' })
+      await t.api.playNext()
+      t.runtime.scheduleNext.mockReturnValueOnce(ack.promise)
+      t.api.setGaplessPlaybackEnabled(true)
+      await vi.waitFor(() => expect(t.nextId()).toBe(3))
+      t.moveThirdTrack()
+      await vi.waitFor(() => expect(t.nextId()).toBe(4))
+      expect(t.api.state.currentTrackId).toBe(2)
+      t.boundary(3)
+      await vi.waitFor(() => expect(t.nextId()).toBe(5))
+      expect(t.api.state.currentTrack?.album).toBe('B')
+      expect(t.deps.getAlbumTracks).toHaveBeenCalledWith({ albumArtist: 'Artist', album: 'B' })
+      expect(t.runtime.start).toHaveBeenCalledTimes(2)
+      await t.api.playPrevious()
+      expect(t.api.state.currentTrackId).toBe(2)
+      await vi.waitFor(() => expect(t.nextId()).toBe(4))
+    } finally {
+      ack.resolve(true)
+      t.dispose()
+    }
+  })
+
+  it.each(['manual', 'gapless'])(
+    'discards a stale %s catalog lookup with a previously unseen member',
+    async (operation) => {
+      const t = setupAlbumCatalog()
+      const stale = t.album('A')
+      const response = deferred<typeof stale>()
+      try {
+        t.api.setGaplessPlaybackEnabled(false)
+        await t.api.playTrackFromQueue([t.tracks[1]], 2, { playbackMode: 'album-shuffle' })
+        vi.mocked(t.deps.getAlbumTracks).mockReturnValueOnce(response.promise)
+        const next =
+          operation === 'manual' ? t.api.playNext() : t.api.setGaplessPlaybackEnabled(true)
+        await vi.waitFor(() => expect(t.deps.getAlbumTracks).toHaveBeenCalledOnce())
+        t.moveThirdTrack()
+        response.resolve(stale)
+        await next
+        if (operation === 'manual') expect(t.api.state.currentTrackId).toBe(4)
+        else {
+          await vi.waitFor(() => expect(t.nextId()).toBe(4))
+          expect(t.runtime.scheduleNext.mock.calls.map(([id]) => id)).toEqual([4])
+        }
+      } finally {
+        response.resolve(stale)
+        t.dispose()
+      }
+    },
+  )
+})
+
 describe('gapless navigation across asynchronous backend boundaries', () => {
+  it.each(['submitted', 'prepared', 'cancelled-before-boundary'] as const)(
+    'shares the shortened queue with a %s candidate when a later track disappears',
+    async (phase) => {
+      const test = setup()
+      const ack = deferred<boolean>()
+      try {
+        if (phase === 'submitted') test.runtime.scheduleNext.mockReturnValueOnce(ack.promise)
+        await test.api.playTrackFromQueue(test.tracks, 1, { playbackMode: 'sequential' })
+        await vi.waitFor(() => expect(test.nextId()).toBe(2))
+        if (phase === 'cancelled-before-boundary') test.api.pause()
+        const cancellations = test.runtime.cancelScheduledNext.mock.calls.length
+        const preparations = test.runtime.prepareNext.mock.calls.length
+        test.changed('track-missing', [4])
+        const shortened = test.api.state.queue
+        expect(shortened.map((track) => track.id)).toEqual([1, 2, 3])
+        ack.resolve(true)
+        await Promise.resolve()
+        expect(test.runtime.cancelScheduledNext).toHaveBeenCalledTimes(cancellations)
+        expect(test.runtime.prepareNext).toHaveBeenCalledTimes(preparations)
+        expect(test.runtime.scheduleNext).toHaveBeenCalledOnce()
+        test.boundary(2)
+        expect(test.api.state.currentTrackId).toBe(2)
+        expect(test.api.state.queue).toBe(shortened)
+      } finally {
+        test.dispose()
+      }
+    },
+  )
+
+  it('reuses the same large queue across boundaries until a member actually goes missing', async () => {
+    const tracks = Array.from({ length: 1000 }, (_, index) => ({
+      id: index + 1,
+      title: String(index + 1),
+      artist: null,
+      album: null,
+      albumArtist: null,
+      durationSeconds: 10,
+      artworkCacheKey: null,
+    }))
+    const test = setup(tracks)
+    try {
+      await test.api.playTrackFromQueue(tracks, 1, { playbackMode: 'sequential' })
+      const original = test.api.state.queue
+      // The sequential planner only visits the head of this queue. Reading the
+      // last ID detects a full scan without measuring wall-clock time.
+      const tail = toRaw(original[original.length - 1])
+      const readTailId = vi.fn(() => tracks.length)
+      Object.defineProperty(tail, 'id', { configurable: true, get: readTailId })
+      for (let id = 2; id <= 11; id++) {
+        if (id === 5) {
+          test.changed('track-missing', [2000])
+          expect(readTailId).toHaveBeenCalled()
+          readTailId.mockClear()
+        }
+        await vi.waitFor(() => expect(test.nextId()).toBe(id))
+        test.boundary(id)
+        expect(test.api.state.currentTrackId).toBe(id)
+        expect(test.api.state.queue).toBe(original)
+      }
+      expect(readTailId).not.toHaveBeenCalled()
+      test.changed('track-missing', [12])
+      const shortened = test.api.state.queue
+      expect(shortened).not.toBe(original)
+      expect(shortened.map((item) => item.id)).toEqual(
+        tracks.filter((item) => item.id !== 12).map((item) => item.id),
+      )
+      await vi.waitFor(() => expect(test.nextId()).toBe(13))
+      test.boundary(13)
+      expect(test.api.state.currentTrackId).toBe(13)
+      expect(test.api.state.queue).toBe(shortened)
+    } finally {
+      test.dispose()
+    }
+  })
+
   it.each(
     (['mutable', 'frozen'] as const).flatMap((source) =>
       (['play', 'replace', 'insert', 'insert-many', 'shuffle-pool'] as const).map((command) => ({
@@ -844,12 +1272,12 @@ describe('gapless navigation across asynchronous backend boundaries', () => {
     try {
       await test.api.playTrackFromQueue([test.tracks[0]], 1, { playbackMode: 'shuffle' })
       await vi.waitFor(() => expect(test.nextId()).toBe(2))
-      vi.mocked(test.deps.getAudioUrl).mockResolvedValueOnce({ url: 'audio://moved/2' })
+      test.runtime.prepareNext.mockResolvedValueOnce({ url: 'audio://moved/2' })
       test.changed('track-relocated', [2])
       await vi.waitFor(() =>
         expect(test.runtime.scheduleNext).toHaveBeenLastCalledWith(
           2,
-          'audio://moved/2',
+          { url: 'audio://moved/2' },
           expect.any(Object),
         ),
       )
@@ -860,18 +1288,21 @@ describe('gapless navigation across asynchronous backend boundaries', () => {
     }
   })
 
-  it.each(['track-restored', 'track-added'])(
+  it.each(['track-restored', 'track-added', 'track-relocated'])(
     'allows an available track to be prepared again after %s',
     async (reason) => {
       const test = setup()
       try {
-        await test.api.playTrackFromQueue(test.tracks.slice(0, 3), 1)
+        const queue = test.tracks.slice(0, 3)
+        await test.api.playTrackFromQueue(queue, 1)
         await vi.waitFor(() => expect(test.nextId()).toBe(2))
-        test.changed('track-missing', [2])
+        test.changed('track-missing', [2, 2000])
         await vi.waitFor(() => expect(test.nextId()).toBe(3))
         test.changed(reason, [2])
-        await test.api.playTrackFromQueue(test.tracks.slice(0, 3), 1)
+        await test.api.playTrackFromQueue(queue, 1)
         await vi.waitFor(() => expect(test.nextId()).toBe(2))
+        test.boundary(2)
+        expect(test.api.state.queue.map((item) => item.id)).toEqual([1, 2, 3])
       } finally {
         test.dispose()
       }

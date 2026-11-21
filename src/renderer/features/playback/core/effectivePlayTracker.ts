@@ -10,6 +10,7 @@ const MAX_COUNTABLE_DURATION_SECONDS = 24 * 60 * 60
 const SEEK_FALLBACK_MS = 300
 const RECORD_RETRY_BASE_MS = 1000
 const RECORD_RETRY_MAX_MS = 30_000
+const SHUTDOWN_TIMEOUT_MS = 2000
 
 export interface EffectivePlayPayload {
   trackId: number
@@ -43,7 +44,7 @@ interface EffectivePlaySession {
 
 interface PendingEffectivePlay {
   payload: EffectivePlayPayload
-  inFlight: boolean
+  inFlight: Promise<boolean> | null
   attempts: number
   nextAttemptAt: number
 }
@@ -58,6 +59,8 @@ export class EffectivePlayTracker {
   private buffering = false
   private seeking = false
   private disposed = false
+  private closing = false
+  private shutdownTask: Promise<void> | null = null
   private readonly pendingRecords = new Map<string, PendingEffectivePlay>()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -68,7 +71,7 @@ export class EffectivePlayTracker {
   }
 
   start(trackId: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.closing) return
     this.end()
     const now = this.monotonicNow()
     const isPlaying = this.options.isPlaybackCountable(trackId)
@@ -106,6 +109,10 @@ export class EffectivePlayTracker {
       }
       this.accumulate(session)
     }
+    this.clearSession()
+  }
+
+  private clearSession(): void {
     if (this.sampleTimer) {
       clearInterval(this.sampleTimer)
       this.sampleTimer = null
@@ -143,7 +150,7 @@ export class EffectivePlayTracker {
   }
 
   beginSeekingWithFallback(): void {
-    if (this.disposed) return
+    if (this.disposed || this.closing) return
     if (this.session) {
       this.session.hasSeeked = true
       this.accumulate(this.session)
@@ -170,7 +177,7 @@ export class EffectivePlayTracker {
       this.updateDuration()
       this.accumulate(session, this.options.isPlaybackCountable(session.trackId))
     }
-    this.retryPendingRecords()
+    if (!this.closing) this.retryPendingRecords()
   }
 
   private accumulate(session: EffectivePlaySession, hasCurrentData = true): void {
@@ -219,7 +226,7 @@ export class EffectivePlayTracker {
         sessionId: session.sessionId,
         playedAtIso: new Date(this.epochNow()).toISOString(),
       },
-      inFlight: false,
+      inFlight: null,
       attempts: 0,
       nextAttemptAt: this.monotonicNow(),
     }
@@ -233,24 +240,35 @@ export class EffectivePlayTracker {
     this.seekFallbackTimer = null
   }
 
-  private async persist(pending: PendingEffectivePlay): Promise<void> {
-    if (this.disposed || pending.inFlight) return
-    pending.inFlight = true
+  private persist(pending: PendingEffectivePlay): Promise<boolean> {
+    if (pending.inFlight) return pending.inFlight
+    const write = this.writeRecord(pending)
+    pending.inFlight = write
+    void write.then(() => {
+      pending.inFlight = null
+      this.scheduleRetry()
+    })
+    return write
+  }
+
+  private async writeRecord(pending: PendingEffectivePlay): Promise<boolean> {
     pending.attempts += 1
     try {
       const result = await this.options.recordEffectivePlay(pending.payload)
+      if (this.pendingRecords.get(pending.payload.sessionId) !== pending) return true
       this.pendingRecords.delete(pending.payload.sessionId)
       // Main returns ok:false for invalid input or a deleted track. Only
       // transport/database exceptions are transient and should be retried.
       if (!result.ok) this.options.onRecordError?.(new Error('Effective play record was rejected'))
+      return result.ok
     } catch (error: unknown) {
+      if (this.pendingRecords.get(pending.payload.sessionId) !== pending) return true
       this.options.onRecordError?.(error)
+      return false
     } finally {
-      pending.inFlight = false
       pending.nextAttemptAt =
         this.monotonicNow() +
         Math.min(RECORD_RETRY_BASE_MS * 2 ** Math.min(pending.attempts - 1, 5), RECORD_RETRY_MAX_MS)
-      this.scheduleRetry()
     }
   }
 
@@ -271,7 +289,7 @@ export class EffectivePlayTracker {
   private scheduleRetry(): void {
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
-    if (this.disposed) return
+    if (this.disposed || this.closing) return
     let nextAttemptAt = Infinity
     for (const pending of this.pendingRecords.values()) {
       if (!pending.inFlight) nextAttemptAt = Math.min(nextAttemptAt, pending.nextAttemptAt)
@@ -284,6 +302,50 @@ export class EffectivePlayTracker {
       },
       Math.max(0, nextAttemptAt - this.monotonicNow()),
     )
+  }
+
+  shutdown(): Promise<void> {
+    if (this.shutdownTask) return this.shutdownTask
+    const task = this.drainForShutdown()
+    this.shutdownTask = task
+    const clear = () => {
+      this.shutdownTask = null
+    }
+    void task.then(clear, clear)
+    return task
+  }
+
+  private async drainForShutdown(): Promise<void> {
+    if (this.disposed) return
+    this.closing = true
+    this.sample()
+    this.clearSession()
+    this.scheduleRetry()
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const writes = Array.from(this.pendingRecords.values(), async (pending) => {
+        // Join any active IPC first. Retry transient failures with the original
+        // payload, including records waiting for their normal backoff timer.
+        if (pending.inFlight && (await pending.inFlight)) return true
+        if (!active || this.pendingRecords.get(pending.payload.sessionId) !== pending) return false
+        return this.persist(pending)
+      })
+      const saved = await Promise.race([
+        Promise.all(writes),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Effective play shutdown timed out')),
+            SHUTDOWN_TIMEOUT_MS,
+          )
+        }),
+      ])
+      if (saved.includes(false)) throw new Error('Unable to save final effective play counts')
+      this.disposed = true
+    } finally {
+      active = false
+      if (timer) clearTimeout(timer)
+    }
   }
 
   dispose(): void {

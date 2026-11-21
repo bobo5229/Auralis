@@ -13,6 +13,7 @@ import {
 } from '@renderer/testUtils/rendererTestHost'
 import { libraryCatalogClient, playlistCatalogClient } from '../utils/libraryCatalogClient'
 import { libraryNavigationViewportStore } from '../utils/libraryNavigationViewport'
+import { useLibraryTrackSelection } from '../composables/useLibraryTrackSelection'
 import { useSettingsDialog } from '@renderer/features/settings/composables/useSettingsDialog'
 import LibraryPage from './LibraryPage.vue'
 import zhHans from '../../../locales/zh-Hans.json'
@@ -28,11 +29,9 @@ const folderApi = vi.hoisted(() => ({
 const fixture = vi.hoisted(() => ({
   tracks: [] as TrackListItem[],
   state: {
-    selectedTrackId: null as number | null,
     currentTrackId: null as number | null,
     isPlaying: false,
   },
-  select: vi.fn(),
   play: vi.fn(),
   measure: vi.fn(),
   sizes: [] as Array<{
@@ -62,7 +61,6 @@ vi.mock('@renderer/shared/diagnostics/rendererDiagnostics', () => ({
 vi.mock('@renderer/features/playback/composables/usePlayback', () => ({
   usePlayback: () => ({
     state: fixture.state,
-    selectTrack: fixture.select,
     playTrackFromQueue: fixture.play,
   }),
 }))
@@ -121,11 +119,12 @@ vi.mock('@tanstack/vue-virtual', async () => {
 vi.mock('../components/LibraryContextMenu.vue', () => ({
   default: {
     props: ['open'],
-    emits: ['close', 'switch-view'],
+    emits: ['close', 'switch-view', 'play'],
     render(this: { open: boolean; $emit: (event: string, ...args: unknown[]) => void }) {
       return this.open
         ? h('div', { class: 'test-menu', role: 'menu' }, [
             h('button', { class: 'test-close-menu', onClick: () => this.$emit('close') }),
+            h('button', { class: 'test-play-menu', onClick: () => this.$emit('play') }),
             h('button', {
               class: 'test-switch',
               onClick: () => this.$emit('switch-view', 'cover'),
@@ -251,10 +250,8 @@ beforeEach(() => {
   folderApi.startScan.mockReset().mockResolvedValue({ jobId: 1 })
   folderApi.onScanProgress.mockReset().mockReturnValue(() => undefined)
   fixture.tracks = [track(1), track(2), track(3)]
-  fixture.state = reactive({ selectedTrackId: null, currentTrackId: null, isPlaying: false })
-  fixture.select.mockReset().mockImplementation((id: number) => {
-    fixture.state.selectedTrackId = id
-  })
+  fixture.state = reactive({ currentTrackId: null, isPlaying: false })
+  useLibraryTrackSelection().selectTrack(null)
   fixture.play.mockReset()
   fixture.measure.mockClear()
   fixture.sizes = []
@@ -368,7 +365,7 @@ describe('most played magazine', () => {
     await mountMostPlayed()
     fire(row(2), 'onClick')
     await settle()
-    expect(fixture.select).toHaveBeenCalledWith(2)
+    expect(row(2).props['aria-pressed']).toBe(true)
     context(row(2))
     await settle()
     expect(find('.test-menu')).toBeTruthy()
@@ -603,11 +600,12 @@ describe('LibraryPage focus wiring', () => {
     await settle()
     expect(doc.activeElement).toBe(row(2))
     expect(row(2).props.tabindex).toBe(0)
-    expect(fixture.select).not.toHaveBeenCalled()
+    expect(row(2).props['aria-pressed']).toBe(false)
     expect(fixture.play).not.toHaveBeenCalled()
     key(row(2), ' ')
+    await nextTick()
+    expect(row(2).props['aria-pressed']).toBe(true)
     key(row(2), 'Enter')
-    expect(fixture.select).toHaveBeenCalledExactlyOnceWith(2)
     expect(fixture.play).toHaveBeenCalledExactlyOnceWith(fixture.tracks, 2, {
       shufflePool: undefined,
     })
@@ -616,7 +614,8 @@ describe('LibraryPage focus wiring', () => {
     await mount()
     row(3).focus()
     key(find('.library-list-shell'), ' ')
-    expect(fixture.select).toHaveBeenCalledExactlyOnceWith(3)
+    await nextTick()
+    expect(row(3).props['aria-pressed']).toBe(true)
     const input = new ShellTestElement('input')
     find('.library-list-shell').append(input)
     expect(key(input, 'Enter').defaultPrevented).toBe(false)
@@ -634,14 +633,14 @@ describe('LibraryPage focus wiring', () => {
     await settle()
     expect(doc.activeElement).toBe(row(2))
     expect(scroll.scrollTop).toBe(190)
-    expect(fixture.state.selectedTrackId).toBeNull()
+    expect(row(2).props['aria-pressed']).toBe(false)
   })
   it.each(['flat', 'cover'])(
     'keeps persistent selection separate from the %s menu target',
     async (mode) => {
       storage.set('auralis-library-view-mode', mode)
       await mount()
-      fixture.state.selectedTrackId = 1
+      key(row(1), ' ')
       await settle()
       context(row(2))
       await settle()
@@ -655,6 +654,45 @@ describe('LibraryPage focus wiring', () => {
       expect(String(row(2).props.class)).not.toContain('library-track-context-selected')
     },
   )
+  it.each(['flat', 'cover'])(
+    'keeps the selected row when playback advances and the %s list remounts',
+    async (mode) => {
+      storage.set('auralis-library-view-mode', mode)
+      fixture.state.currentTrackId = 1
+      fixture.state.isPlaying = true
+      await mount()
+      key(row(3), ' ')
+      await nextTick()
+      expect(row(1).props['aria-current']).toBe('true')
+      expect(row(3).props['aria-pressed']).toBe(true)
+
+      fixture.state.currentTrackId = 2
+      await nextTick()
+      expect(row(1).props['aria-current']).toBeUndefined()
+      expect(row(2).props['aria-current']).toBe('true')
+      expect(row(2).props['aria-pressed']).toBe(false)
+      expect(row(3).props['aria-pressed']).toBe(true)
+      expect(fixture.play).not.toHaveBeenCalled()
+
+      unmount?.()
+      await mount()
+      expect(row(3).props['aria-pressed']).toBe(true)
+    },
+  )
+  it('selects the target of explicit row and context-menu playback', async () => {
+    await mount()
+    fire(row(1), 'onDblclick')
+    await nextTick()
+    expect(row(1).props['aria-pressed']).toBe(true)
+    context(row(2))
+    await nextTick()
+    expect(row(2).props['aria-pressed']).toBe(false)
+    fire(find('.test-play-menu'), 'onClick')
+    await settle()
+    expect(fixture.play).toHaveBeenLastCalledWith(fixture.tracks, 2, { shufflePool: undefined })
+    expect(row(1).props['aria-pressed']).toBe(false)
+    expect(row(2).props['aria-pressed']).toBe(true)
+  })
   it('updates the real cover row focus and plays the full queue on Enter', async () => {
     storage.set('auralis-library-view-mode', 'cover')
     await mount()

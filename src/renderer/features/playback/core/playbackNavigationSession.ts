@@ -1,5 +1,6 @@
 import type { AlbumShuffleContext, PlaybackMode, PlaybackTrack, ShuffleCycle } from '../types'
 import {
+  createMissingTrackFilter,
   insertTrackAfterCurrent as buildSingleTrackInsertion,
   insertTracksAfterCurrent as buildMultiTrackInsertion,
   PlaybackHistory,
@@ -8,6 +9,7 @@ import {
 import {
   resolvePlaybackAdvance,
   findCurrentAlbumShuffleContext,
+  shuffleCycleAfterSelection,
   type PlaybackAdvanceDecision,
   type PlaybackAdvanceTrigger,
   type PlaybackTransitionPlan,
@@ -35,6 +37,18 @@ export class PlaybackNavigationSession {
   private shuffleTrackPool: PlaybackTrack[] | null = null
   private shuffleCycle: ShuffleCycle | null | undefined = undefined
   private readonly history = new PlaybackHistory()
+  private albumRevision = 0
+
+  get albumGroupingRevision(): number {
+    return this.albumRevision
+  }
+
+  invalidateAlbumGrouping(scope: 'catalog' | 'all'): void {
+    this.history.invalidateAlbumGrouping(scope === 'catalog')
+    if (scope === 'catalog' && this.shuffleTrackPool !== null) return
+    this.albumRevision++
+    this.albumShuffleContext = null
+  }
 
   getQueuedNextTrackId(): number | null {
     return this.queuedTrackIds[0] ?? null
@@ -107,6 +121,25 @@ export class PlaybackNavigationSession {
     this.shuffleCycle = options?.shuffleCycle ? null : undefined
   }
 
+  jumpWithinQueue(state: NavigationCurrentState, trackId: number): void {
+    this.pushHistory(state.currentTrack, trackId, state.queue)
+    // Selecting an inserted song skips earlier requests and keeps the ones after it.
+    const priorityIndex = this.queuedTrackIds.indexOf(trackId)
+    this.queuedTrackIds = priorityIndex < 0 ? [] : this.queuedTrackIds.slice(priorityIndex + 1)
+    if (!this.albumShuffleContext?.tracks.some((track) => track.id === trackId)) {
+      this.albumShuffleContext = null
+    }
+    if (state.playbackMode === 'shuffle' && state.currentTrackId !== null) {
+      const cycle = shuffleCycleAfterSelection(
+        this.shuffleTrackPool,
+        this.shuffleCycle,
+        state.currentTrackId,
+        trackId,
+      )
+      if (cycle) this.shuffleCycle = cycle
+    }
+  }
+
   resetQueueContext(options?: {
     mode?: PlaybackMode
     shufflePool?: PlaybackTrack[]
@@ -155,20 +188,23 @@ export class PlaybackNavigationSession {
   removeMissingTracks(
     missingIds: Set<number>,
     currentTrackId: number | null,
+    removeMissing = createMissingTrackFilter(missingIds),
   ): { currentTrackMissing: boolean } {
     if (missingIds.size === 0) return { currentTrackMissing: false }
 
     const currentTrackMissing = currentTrackId !== null && missingIds.has(currentTrackId)
 
-    this.shuffleTrackPool =
-      this.shuffleTrackPool?.filter((track) => !missingIds.has(track.id)) ?? null
+    if (this.shuffleTrackPool) this.shuffleTrackPool = removeMissing(this.shuffleTrackPool)
 
     if (this.albumShuffleContext) {
-      const tracks = this.albumShuffleContext.tracks.filter((track) => !missingIds.has(track.id))
-      this.albumShuffleContext = tracks.length > 0 ? { ...this.albumShuffleContext, tracks } : null
+      const tracks = removeMissing(this.albumShuffleContext.tracks)
+      if (tracks !== this.albumShuffleContext.tracks) {
+        this.albumShuffleContext =
+          tracks.length > 0 ? { ...this.albumShuffleContext, tracks } : null
+      }
     }
 
-    this.history.removeTracks(missingIds)
+    this.history.removeTracks(missingIds, removeMissing)
 
     this.queuedTrackIds = this.queuedTrackIds.filter((id) => !missingIds.has(id))
 
@@ -205,11 +241,19 @@ export class PlaybackNavigationSession {
       : [...currentState.queue, track]
     // An insertion made just before delivery can sit before the track mpv has
     // already entered. Keep those unconsumed requests immediately after it.
-    const queuedTracks = this.queuedTrackIds
-      .filter((id) => id !== track.id)
-      .flatMap((id) => queue.find((item) => item.id === id) ?? [])
-    const insertion = buildMultiTrackInsertion(queue, track.id, queuedTracks)
-    if (insertion) queue = insertion.queue
+    if (this.queuedTrackIds.length) {
+      const byId = new Map<number, PlaybackTrack>()
+      for (const item of queue) {
+        if (!byId.has(item.id)) byId.set(item.id, item)
+      }
+      const queuedTracks: PlaybackTrack[] = []
+      for (const id of this.queuedTrackIds) {
+        const requested = byId.get(id)
+        if (requested && id !== track.id) queuedTracks.push(requested)
+      }
+      const insertion = buildMultiTrackInsertion(queue, track.id, queuedTracks)
+      if (insertion) queue = insertion.queue
+    }
     return {
       track,
       queue,
@@ -218,17 +262,19 @@ export class PlaybackNavigationSession {
       nextShuffleCycle:
         preserveShuffleContext && submittedPlan.nextShuffleCycle
           ? submittedPlan.nextShuffleCycle
-          : currentState.playbackMode === 'shuffle' && this.shuffleCycle
-            ? {
-                ...this.shuffleCycle,
-                remaining: this.shuffleCycle.remaining.filter((id) => id !== track.id),
-              }
+          : currentState.playbackMode === 'shuffle' && currentState.currentTrackId !== null
+            ? shuffleCycleAfterSelection(
+                this.shuffleTrackPool,
+                this.shuffleCycle,
+                currentState.currentTrackId,
+                track.id,
+              )
             : undefined,
       nextAlbumShuffleContext:
         preserveShuffleContext && submittedPlan.nextAlbumShuffleContext !== undefined
           ? submittedPlan.nextAlbumShuffleContext
           : currentState.playbackMode === 'album-shuffle'
-            ? findCurrentAlbumShuffleContext(this.shuffleTrackPool ?? queue, track.id)
+            ? findCurrentAlbumShuffleContext(this.shuffleTrackPool, track.id)
             : undefined,
     }
   }
@@ -238,6 +284,7 @@ export class PlaybackNavigationSession {
     source: PlaybackTransitionSource,
     trigger: PlaybackAdvanceTrigger,
     random: () => number = Math.random,
+    canSelectAlbum?: () => boolean,
   ): Promise<PlaybackAdvanceDecision> {
     const plannerState: PlaybackTransitionState = {
       currentTrackId: currentState.currentTrackId,
@@ -251,7 +298,7 @@ export class PlaybackNavigationSession {
       shuffleCycle: this.shuffleCycle,
     }
 
-    return resolvePlaybackAdvance(plannerState, source, trigger, random)
+    return resolvePlaybackAdvance(plannerState, source, trigger, random, canSelectAlbum)
   }
 
   resolvePrevious(currentState: {
