@@ -124,6 +124,7 @@ function setup(
       callbacks.onDurationChange(snapshot.duration)
       setPlaying(true)
     },
+    setBuffering: (value: boolean) => callbacks.onBufferingChange?.(value),
     setPosition: (seconds: number) => {
       snapshot.currentTime = seconds
       callbacks.onTimeUpdate(snapshot)
@@ -197,6 +198,58 @@ describe('playback statistics across controller and tracker', () => {
     expect(record).toHaveBeenCalledTimes(3)
     expect(new Set(record.mock.calls.map(([payload]) => payload.sessionId)).size).toBe(1)
   })
+  it('resumes counting after a failed exit, retaining the original record for retry', async () => {
+    const { api, tracks, record, prepareShutdown } = setup()
+    record.mockRejectedValue(new Error('busy'))
+    await api.playTrackFromQueue(tracks, 1)
+    await vi.advanceTimersByTimeAsync(6000)
+    await expect(prepareShutdown()).rejects.toThrow()
+    const original = record.mock.calls[0][0]
+    record.mockResolvedValue({ ok: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(record.mock.calls.map(([payload]) => payload)).toEqual([original, original, original])
+    await api.playTrackFromQueue(tracks, 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 1, 1, 2])
+  })
+
+  it('retains partial effective play when only the listening progress drain times out', async () => {
+    const { api, tracks, record, prepareShutdown } = setup('html-audio', {
+      getListeningEpoch: () => new Promise(() => {}),
+      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
+    })
+    await api.playTrackFromQueue(tracks, 1)
+    await vi.advanceTimersByTimeAsync(3000)
+    const failed = expect(prepareShutdown()).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(2000)
+    await failed
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ trackId: 1 }))
+  })
+
+  it.each(['seek', 'buffer'] as const)('preserves %s across a failed exit', async (action) => {
+    const { api, tracks, record, prepareShutdown, ended, setBuffering } = setup('html-audio', {
+      getListeningEpoch: () => new Promise(() => {}),
+      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
+    })
+    if (action === 'seek') api.setEffectivePlayThresholdPercent(100)
+    await api.playTrackFromQueue(tracks, 1)
+    if (action === 'buffer') setBuffering(true)
+    const failed = expect(prepareShutdown()).rejects.toThrow('timed out')
+    if (action === 'seek') api.seekTo(9)
+    await vi.advanceTimersByTimeAsync(2000)
+    await failed
+    if (action === 'seek') {
+      ended()
+    } else {
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(record).not.toHaveBeenCalled()
+      setBuffering(false)
+      await vi.advanceTimersByTimeAsync(6000)
+    }
+    expect(record).toHaveBeenCalledTimes(action === 'seek' ? 0 : 1)
+  })
+
   it('counts only the audible intervals when paused and resumed between timer ticks', async () => {
     const { api, tracks, record } = setup()
     await api.playTrackFromQueue([tracks[0]], 1)

@@ -290,12 +290,13 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   function commitCurrentTrack(
     track: PlaybackTrack,
     queue: readonly PlaybackTrack[],
-    duration = 0,
+    duration: number,
+    index = queue.findIndex((item) => item.id === track.id),
   ): void {
     seekRequests.invalidate()
     audioBuffering = false
     state.queue = playbackQueue(queue)
-    state.currentIndex = queue.findIndex((t) => t.id === track.id)
+    state.currentIndex = index
     state.currentTrack = playbackTrack(track)
     state.currentTrackId = track.id
     state.currentTime = 0
@@ -432,13 +433,18 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     queue: readonly PlaybackTrack[],
     trackId: number,
     options?: {
+      knownIndex?: number
       recordHistory?: boolean
       onStartError?: () => void
       resetShuffleContext?: { shufflePool?: PlaybackTrack[]; shuffleCycle?: boolean }
     },
     requestToken?: PlaybackRequestToken,
   ): Promise<void> {
-    const index = queue.findIndex((t) => t.id === trackId)
+    const known = options?.knownIndex
+    const index =
+      known !== undefined && queue[known]?.id === trackId
+        ? known
+        : queue.findIndex((t) => t.id === trackId)
     if (index === -1) return
     const pendingToken = requestToken ?? playbackRequests.begin('loading', options?.onStartError)
     if (!playbackRequests.transition(pendingToken, 'loading')) return
@@ -458,7 +464,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
         navigationSession.resetForTrackSwitch(options.resetShuffleContext)
       }
 
-      commitCurrentTrack(queue[index], queue, 0)
+      commitCurrentTrack(queue[index], queue, 0, index)
       state.isPlaying = false
 
       let preferGapless: boolean
@@ -629,7 +635,8 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     trackId: number,
     options?: PlayTrackFromQueueOptions,
   ): Promise<void> {
-    if (!queue.some((track) => track.id === trackId)) return
+    const index = queue.findIndex((track) => track.id === trackId)
+    if (index === -1) return
     commandRevision.value += 1
     // Explicit playback starts a new session even when the track IDs are unchanged.
     queueSession.value = { id: ++nextQueueSessionId, source: options?.source ?? 'default' }
@@ -639,6 +646,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       navigationSession.setMode(options.playbackMode)
     }
     await playTrackFromResolvedQueue(queue, trackId, {
+      knownIndex: index,
       recordHistory: !options?.replaceHistory,
       onStartError: options?.onStartError,
       resetShuffleContext: {
@@ -1135,7 +1143,10 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       listeningProgress?.shutdown(),
     ])
     const failure = results.find((result) => result.status === 'rejected')
-    if (failure) throw failure.reason
+    if (failure) {
+      effectivePlayTracker.resumeAfterFailedShutdown(audioRuntime.getSnapshot().trackId)
+      throw failure.reason
+    }
   })
 
   function dispose(): void {

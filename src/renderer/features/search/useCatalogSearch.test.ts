@@ -176,3 +176,36 @@ it('finishes one cold index when the query changes during construction', async (
   expect(builder).toHaveBeenCalledTimes(1)
   expect(result.songs.value.map((song) => song.id)).toEqual([2])
 })
+
+it('stops the cold build on blank input even if another query starts before the old slice resumes', async () => {
+  let resume!: () => void
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const oldSlice = vi.fn()
+  const build = librarySearchIndex.createLibrarySearchIndexIncrementally
+  const builder = vi
+    .spyOn(librarySearchIndex, 'createLibrarySearchIndexIncrementally')
+    .mockImplementationOnce((tracks, options) =>
+      build(tracks, {
+        ...options,
+        yieldToMain: () => gate,
+        onChunk: oldSlice,
+      }),
+    )
+  const result = setup([track(1), track(2)], 'Song 1')
+  await vi.advanceTimersByTimeAsync(160)
+  expect(builder).toHaveBeenCalledTimes(1)
+  result.query.value = '  '
+  await nextTick()
+  expect(result.busy.value).toBe(false)
+  result.query.value = 'Song 2'
+  await settle()
+  expect(builder).toHaveBeenCalledTimes(2)
+  expect(result.songs.value.map((song) => song.id)).toEqual([2])
+  resume()
+  await settle()
+  expect(oldSlice).not.toHaveBeenCalled()
+  expect(result.failed.value).toBe(false)
+  expect(result.songs.value.map((song) => song.id)).toEqual([2])
+})

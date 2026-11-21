@@ -54,6 +54,7 @@ export class EffectivePlayTracker {
   private readonly epochNow: () => number
   private readonly randomToken: () => string
   private session: EffectivePlaySession | null = null
+  private suspendedSession: EffectivePlaySession | null = null
   private sampleTimer: ReturnType<typeof setInterval> | null = null
   private seekFallbackTimer: ReturnType<typeof setTimeout> | null = null
   private buffering = false
@@ -71,11 +72,11 @@ export class EffectivePlayTracker {
   }
 
   start(trackId: number): void {
-    if (this.disposed || this.closing) return
+    if (this.disposed) return
     this.end()
     const now = this.monotonicNow()
     const isPlaying = this.options.isPlaybackCountable(trackId)
-    this.session = {
+    const session = {
       sessionId: `${trackId}-${this.epochNow()}-${this.randomToken()}`,
       trackId,
       lastSampleAt: now,
@@ -88,10 +89,16 @@ export class EffectivePlayTracker {
       hasSeeked: false,
       counted: false,
     }
+    if (this.closing) {
+      this.suspendedSession = session
+      return
+    }
+    this.session = session
     this.sampleTimer = setInterval(() => this.sample(), PLAY_COUNT_TICK_MS)
   }
 
   end(naturallyEnded = false): void {
+    this.suspendedSession = null
     // The backend may already expose the next track (or idle). Use the old
     // session's duration and playback state to settle its final interval.
     if (this.session) {
@@ -112,11 +119,15 @@ export class EffectivePlayTracker {
     this.clearSession()
   }
 
-  private clearSession(): void {
+  private stopSampling(): void {
     if (this.sampleTimer) {
       clearInterval(this.sampleTimer)
       this.sampleTimer = null
     }
+  }
+
+  private clearSession(): void {
+    this.stopSampling()
     this.clearSeekFallback()
     this.seeking = false
     this.buffering = false
@@ -124,13 +135,13 @@ export class EffectivePlayTracker {
   }
 
   hasSession(trackId: number): boolean {
-    return this.session?.trackId === trackId
+    return (this.session ?? this.suspendedSession)?.trackId === trackId
   }
 
   setPlaying(isPlaying: boolean): void {
-    const session = this.session
+    const session = this.session ?? this.suspendedSession
     if (!session || session.isPlaying === isPlaying) return
-    this.accumulate(session)
+    if (this.session) this.accumulate(session)
     session.isPlaying = isPlaying
     if (isPlaying) session.hasPlayed = true
   }
@@ -150,11 +161,10 @@ export class EffectivePlayTracker {
   }
 
   beginSeekingWithFallback(): void {
-    if (this.disposed || this.closing) return
-    if (this.session) {
-      this.session.hasSeeked = true
-      this.accumulate(this.session)
-    }
+    if (this.disposed) return
+    const session = this.session ?? this.suspendedSession
+    if (session) session.hasSeeked = true
+    if (this.session) this.accumulate(this.session)
     this.seeking = true
     this.clearSeekFallback()
     this.seekFallbackTimer = setTimeout(() => {
@@ -319,7 +329,11 @@ export class EffectivePlayTracker {
     if (this.disposed) return
     this.closing = true
     this.sample()
-    this.clearSession()
+    if (this.session) {
+      this.suspendedSession = this.session
+      this.session = null
+      this.stopSampling()
+    }
     this.scheduleRetry()
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -341,11 +355,31 @@ export class EffectivePlayTracker {
         }),
       ])
       if (saved.includes(false)) throw new Error('Unable to save final effective play counts')
-      this.disposed = true
     } finally {
       active = false
       if (timer) clearTimeout(timer)
     }
+  }
+
+  resumeAfterFailedShutdown(trackId: number | null): void {
+    if (this.disposed || !this.closing) return
+    this.closing = false
+    const previous = this.suspendedSession
+    this.suspendedSession = null
+    if (trackId !== null) {
+      if (previous?.trackId === trackId) {
+        this.session = previous
+        previous.lastSampleAt = this.monotonicNow()
+        if (this.options.isPlaybackCountable(trackId)) {
+          previous.isPlaying = true
+          previous.hasPlayed = true
+        }
+        this.sampleTimer = setInterval(() => this.sample(), PLAY_COUNT_TICK_MS)
+      } else {
+        this.start(trackId)
+      }
+    }
+    this.scheduleRetry()
   }
 
   dispose(): void {

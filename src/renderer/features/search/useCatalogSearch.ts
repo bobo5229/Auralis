@@ -37,10 +37,16 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
   let timer: ReturnType<typeof setTimeout> | undefined
   const yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-  const pending = new WeakMap<readonly TrackListItem[], Promise<CatalogSearchIndex | undefined>>()
+  let pending:
+    | { source: TrackListItem[]; task: Promise<CatalogSearchIndex | undefined> }
+    | undefined
+  let buildGeneration = 0
 
-  async function buildIndex(source: TrackListItem[]): Promise<CatalogSearchIndex | undefined> {
-    const current = () => !disposed && tracks.value === source
+  async function buildIndex(
+    source: TrackListItem[],
+    revision: number,
+  ): Promise<CatalogSearchIndex | undefined> {
+    const current = () => !disposed && tracks.value === source && revision === buildGeneration
     const records = await createLibrarySearchIndexIncrementally(source, { isCurrent: current })
     if (!current()) return
     const catalog = await getAlbumCatalogIndexIncrementally(source, current)
@@ -67,10 +73,13 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
   }
 
   function indexFor(source: TrackListItem[]) {
-    const cached = completedIndexes.get(source) ?? pending.get(source)
+    const cached = completedIndexes.get(source)
     if (cached) return cached
-    const task = buildIndex(source).finally(() => pending.delete(source))
-    pending.set(source, task)
+    if (pending?.source === source) return pending.task
+    const task = buildIndex(source, ++buildGeneration).finally(() => {
+      if (pending?.task === task) pending = undefined
+    })
+    pending = { source, task }
     return task
   }
 
@@ -123,6 +132,12 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
       songs.value = []
       albums.value = []
       busy.value = !!query.value.trim()
+      if (!busy.value) {
+        buildGeneration++
+        pending = undefined
+        failed.value = false
+        return
+      }
       timer = setTimeout(() => void run(), 160)
     },
     { immediate: true },

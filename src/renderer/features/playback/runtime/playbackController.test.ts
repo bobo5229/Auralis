@@ -78,6 +78,23 @@ describe('playbackController unit tests with injected dependencies', () => {
     }
   })
 
+  it('locates a manually selected song once and keeps the first duplicate position', async () => {
+    const controller = createPlaybackController(deps)
+    const tracks = frozenTracks(Array.from({ length: 10_000 }, (_, i) => i + 1))
+    tracks.push({ ...tracks[9999], title: 'Duplicate' })
+    const find = vi.spyOn(tracks, 'findIndex')
+    const some = vi.spyOn(tracks, 'some')
+    try {
+      await controller.api.playTrackFromQueue(tracks, 10_000)
+      expect(find).toHaveBeenCalledTimes(1)
+      expect(some).not.toHaveBeenCalled()
+      expect(controller.api.state.currentIndex).toBe(9999)
+      expect(controller.api.state.currentTrack?.title).toBe('Track 10000')
+    } finally {
+      controller.dispose()
+    }
+  })
+
   it.each(['none', 'gapless', 'silence', 'transition', 'mode'] as const)(
     'reports a current seek failure after an independent %s change',
     async (change) => {

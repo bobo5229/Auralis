@@ -268,6 +268,26 @@ describe('EffectivePlayTracker', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('remembers playback that first became audible during shutdown preparation', async () => {
+    tracker.dispose()
+    countable = false
+    tracker = new EffectivePlayTracker({
+      isPlaybackCountable: () => countable,
+      getDurationSeconds: () => duration,
+      getThresholdPercent: () => 100,
+      recordEffectivePlay,
+    })
+    tracker.start(7)
+    await tracker.shutdown()
+    tracker.setPlaying(true)
+    tracker.setPlaying(false)
+    tracker.resumeAfterFailedShutdown(7)
+    tracker.end(true)
+    expect(recordEffectivePlay).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ trackId: 7 }),
+    )
+  })
+
   it('keeps a failed exit retryable without scheduling another background write', async () => {
     recordEffectivePlay.mockRejectedValue(new Error('persistent failure'))
     tracker.start(7)
