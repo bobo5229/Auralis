@@ -101,9 +101,6 @@ vi.mock('../components/AlbumDetailTrackList.vue', () => ({
     render: () => h('div', { class: 'test-detail-track-list' }),
   },
 }))
-vi.mock('../components/AlbumDetailBackground.vue', () => ({
-  default: { render: () => null },
-}))
 vi.mock('../components/AlbumMoreGallery.vue', () => ({
   default: {
     name: 'AlbumMoreGallery',

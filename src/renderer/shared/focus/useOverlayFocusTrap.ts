@@ -8,6 +8,7 @@ export function useOverlayFocusTrap(options: {
   isOpen: MaybeRefOrGetter<boolean>
   container: Ref<HTMLElement | null>
   initialFocus?: () => HTMLElement | undefined
+  allowTabExit?: boolean
   onEscape: () => void
   canDismiss?: MaybeRefOrGetter<boolean>
   onActivate?: () => void
@@ -67,6 +68,7 @@ export function useOverlayFocusTrap(options: {
       captured = document.activeElement instanceof HTMLElement ? document.activeElement : null
       const trap = createFocusTrap(root, {
         trapStack,
+        ...(options.allowTabExit ? { isKeyForward: () => false, isKeyBackward: () => false } : {}),
         initialFocus: options.initialFocus,
         fallbackFocus: root,
         delayInitialFocus: false,

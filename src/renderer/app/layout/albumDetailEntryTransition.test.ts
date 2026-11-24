@@ -114,6 +114,55 @@ it.each([false, true])(
     expect(entered).toHaveBeenCalledOnce()
   },
 )
+it('animates the list cover while the detail image is still loading', async () => {
+  const f = setup()
+  const detailImage = f.hero.children[0]
+  Object.assign(detailImage, { complete: false, naturalWidth: 0 })
+  f.transition.prepare(f.album, f.albums)
+  const done = vi.fn()
+  f.transition.enter(f.detail as unknown as Element, done)
+  await tick()
+
+  const picture = f.root.children[2].children[0]
+  expect(picture.animations[0].options).toMatchObject({ duration: 240 })
+  expect(detailImage.style.visibility).toBe('hidden')
+
+  Object.assign(detailImage, { complete: true, naturalWidth: 500 })
+  picture.animations[0].finish()
+  f.detail.animations[0].finish()
+  await tick()
+  expect(detailImage.style.visibility).not.toBe('hidden')
+  expect(f.root.children).toHaveLength(2)
+  expect(done).toHaveBeenCalledOnce()
+})
+
+it.each([true, false])('rechecks a missing detail image once (mounts: %s)', async (mounts) => {
+  const f = setup()
+  const detailImage = f.hero.children[0]
+  detailImage.remove()
+  f.transition.prepare(f.album, f.albums)
+  f.transition.enter(f.detail as unknown as Element, vi.fn())
+  await tick()
+  expect(f.detail.animations).toHaveLength(0)
+
+  if (mounts) f.hero.append(detailImage)
+  await tick()
+  expect(f.root.children).toHaveLength(mounts ? 3 : 2)
+  expect(f.detail.animations[0].options).toMatchObject({ duration: mounts ? 180 : 120 })
+  f.transition.cancel()
+})
+
+it('keeps the return fade when the list image is still loading', async () => {
+  const f = setup()
+  Object.assign(f.cover.children[0], { complete: false, naturalWidth: 0 })
+  f.transition.prepare(f.albums, f.album)
+  f.transition.enter(f.list as unknown as Element, vi.fn())
+  await tick()
+  expect(f.root.children).toHaveLength(2)
+  expect(f.list.animations[0].options).toMatchObject({ duration: 120, delay: 0 })
+  f.transition.cancel()
+})
+
 it.each(['missing', 'reduced', 'offscreen'])('uses a short fade for %s', async (condition) => {
   const f = setup(condition !== 'missing')
   motion.matches = condition === 'reduced'

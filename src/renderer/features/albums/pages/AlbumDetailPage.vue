@@ -17,7 +17,6 @@ import { useAlbumDetailTracks } from '../composables/useAlbumDetailTracks'
 import { useAlbumDetailPlayback } from '../composables/useAlbumDetailPlayback'
 import { useAlbumDetailArtworkPublisher } from '../albumDetailArtwork'
 import AlbumColorPreference from '../components/AlbumColorPreference.vue'
-import AlbumDetailBackground from '../components/AlbumDetailBackground.vue'
 import FrostedSurface from '@renderer/shared/components/FrostedSurface.vue'
 
 const [DefineAlbumInfo, AlbumInfo] = createReusableTemplate()
@@ -331,11 +330,6 @@ onBeforeUnmount(() => {
     </div>
   </DefineAlbumTracks>
   <div class="album-detail-container album-detail-page h-full w-full relative bg-transparent">
-    <AlbumDetailBackground
-      :artwork-url="artworkUrl"
-      :active="isEffectsActive"
-      :anchors="colorAnchors"
-    />
     <button
       v-if="hasRenderableData || loadState === 'loading'"
       class="album-detail-back album-glass-control"

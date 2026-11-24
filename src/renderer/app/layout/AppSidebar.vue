@@ -4,8 +4,6 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SidebarPlaylistItem } from '@shared/types/playlist'
 import type { SmartPlaylist } from '@shared/types/smartPlaylist'
-import type { AlbumDetailRequest } from '@shared/types/albumDetail'
-import FacetsDialog from '@renderer/features/facets/components/FacetsDialog.vue'
 import SmartPlaylistBuilderDialog from '@renderer/features/smartPlaylists/components/SmartPlaylistBuilderDialog.vue'
 import { usePlayback } from '@renderer/features/playback/composables/usePlayback'
 import { usePlayerDisplayMode } from '@renderer/features/playback/composables/usePlayerDisplayMode'
@@ -51,7 +49,6 @@ function toggleSidebarCollapsed(): void {
   if (!sidebarFullHeight.value) return
   setSidebarCollapsed(!sidebarCollapsed.value)
 }
-const isFacetsDialogOpen = ref(false)
 const libraryStatus = useSidebarLibraryStatus(auralis.library)
 const { isRefreshing, refreshLibrary } = libraryStatus
 watch(isSettingsOpen, (open, wasOpen) => {
@@ -168,8 +165,14 @@ const { onPlaylistClick, onPlaylistDoubleClick, onPlaylistKeydown } =
     openPlaylistContextMenu,
     getPlaylistPath,
   })
-const { createMenuPanel, playlistContextPanel, deleteLid, renameDialogRef } =
-  useSidebarPlaylistMenus(playlistActions)
+const {
+  createMenuPanel,
+  createMenuSide,
+  exitCreateMenuByTab,
+  playlistContextPanel,
+  deleteLid,
+  renameDialogRef,
+} = useSidebarPlaylistMenus({ ...playlistActions, isRail })
 watch([() => route.path, isRail], () => {
   closeCreateMenu()
   closePlaylistContextMenu()
@@ -182,7 +185,6 @@ const resizeDisabled = computed(
     albumMenuOpen.value ||
     createMenu.value !== null ||
     playlistContextMenu.value !== null ||
-    isFacetsDialogOpen.value ||
     isBuilderOpen.value ||
     renamingPlaylist.value !== null,
 )
@@ -208,7 +210,6 @@ watch(
     createMenu,
     playlistContextMenu,
     albumMenuOpen,
-    isFacetsDialogOpen,
     isBuilderOpen,
     renamingPlaylist,
   ],
@@ -218,13 +219,6 @@ watch(
 function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
   void loadSidebarPlaylists()
   void router.push(`/smart-playlists/${playlist.id}`)
-}
-
-function onFacetAlbumOpened(album: AlbumDetailRequest): void {
-  void router.push({
-    name: 'album-detail',
-    query: { artist: album.albumArtist, title: album.albumTitle },
-  })
 }
 </script>
 
@@ -288,9 +282,7 @@ function onFacetAlbumOpened(album: AlbumDetailRequest): void {
             </svg>
           </span>
           <div class="sidebar-brand-copy" :aria-hidden="isRail || undefined">
-            <div class="sidebar-brand-name" role="img" aria-label="AuralisMusic">
-              uralisMusic
-            </div>
+            <div class="sidebar-brand-name" role="img" aria-label="AuralisMusic">uralisMusic</div>
           </div>
         </component>
       </div>
@@ -313,7 +305,6 @@ function onFacetAlbumOpened(album: AlbumDetailRequest): void {
             :blocked="
               props.resizeDisabled ||
               isSettingsOpen ||
-              isFacetsDialogOpen ||
               isBuilderOpen ||
               renamingPlaylist !== null ||
               createMenu !== null ||
@@ -484,27 +475,12 @@ function onFacetAlbumOpened(album: AlbumDetailRequest): void {
           >
             <SidebarIcon :kind="isDark ? 'sun' : 'moon'" />
           </button>
-          <button
-            v-tooltip.fast="t('sidebar.tool.facetsPanel')"
-            class="sidebar-tool-button"
-            type="button"
-            :aria-label="t('sidebar.tool.facetsPanel')"
-            @click="isFacetsDialogOpen = true"
-          >
-            <SidebarIcon kind="filters" />
-          </button>
         </div>
       </div>
     </footer>
     <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">
       {{ reorderAnnouncement ? t('sidebar.reorderAnnouncement', reorderAnnouncement) : '' }}
     </p>
-    <FacetsDialog
-      :open="isFacetsDialogOpen"
-      @close="isFacetsDialogOpen = false"
-      @created="onSmartPlaylistCreated"
-      @open-album="onFacetAlbumOpened"
-    />
     <SmartPlaylistBuilderDialog
       :open="isBuilderOpen"
       :trigger="sidebarModalTrigger"
@@ -513,102 +489,106 @@ function onFacetAlbumOpened(album: AlbumDetailRequest): void {
     />
 
     <Teleport to="body">
-      <div v-if="createMenu" class="sidebar-overlay fixed inset-0 z-[88]" @click="closeCreateMenu">
+      <Transition name="sidebar-create-menu" @before-leave="(el) => el.setAttribute('inert', '')">
         <div
-          id="sidebar-create-menu"
-          ref="createMenuPanel"
-          class="sidebar-create-menu library-context-menu frosted-context-menu fixed w-48"
-          role="menu"
-          :aria-label="t('sidebar.newPlaylist')"
-          :style="{
-            left: `${createMenu.x}px`,
-            top: `${createMenu.y}px`,
-          }"
-          @click.stop
-          @keydown="onMenuKeydown"
+          v-if="createMenu"
+          class="sidebar-overlay fixed inset-0 z-[88]"
+          @click="closeCreateMenu"
         >
-          <button
-            class="library-context-menu-item"
-            type="button"
-            role="menuitem"
-            :disabled="creatingRegularPlaylist"
-            :aria-busy="creatingRegularPlaylist"
-            @click="createRegularPlaylist"
+          <div
+            id="sidebar-create-menu"
+            ref="createMenuPanel"
+            class="sidebar-create-menu library-context-menu frosted-context-menu fixed w-48"
+            role="menu"
+            :aria-label="t('sidebar.newPlaylist')"
+            :data-entry-side="createMenuSide"
+            @click.stop
+            @keydown.capture.tab="exitCreateMenuByTab"
+            @keydown="onMenuKeydown"
           >
-            <PlaylistIcon kind="playlist" />
-            <span>{{ t('sidebar.newPlaylist') }}</span>
-          </button>
-          <div class="library-context-menu-separator" role="separator"></div>
-          <div class="library-context-menu-submenu-root">
             <button
-              ref="smartCreateTrigger"
               class="library-context-menu-item"
               type="button"
               role="menuitem"
-              aria-haspopup="menu"
-              :aria-expanded="!!smartCreateSubmenu"
-              aria-controls="sidebar-smart-create-submenu"
-              @click="toggleSmartCreateSubmenu"
-              @keydown.right.prevent.stop="enterSmartCreateSubmenu"
-              @keydown.down.prevent.stop="enterSmartCreateSubmenu"
+              :disabled="creatingRegularPlaylist"
+              :aria-busy="creatingRegularPlaylist"
+              @click="createRegularPlaylist"
             >
-              <span class="i-ph-sparkle" aria-hidden="true"></span>
-              <span class="library-context-menu-text">{{ t('sidebar.newSmartPlaylist') }}</span>
-              <span
-                class="library-context-menu-chevron"
-                :class="smartCreateSubmenu ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-                aria-hidden="true"
-              ></span>
+              <PlaylistIcon kind="playlist" />
+              <span>{{ t('sidebar.newPlaylist') }}</span>
             </button>
-            <Transition name="sidebar-smart-create-expand">
-              <div v-if="smartCreateSubmenu" class="sidebar-smart-create-submenu">
-                <div
-                  id="sidebar-smart-create-submenu"
-                  ref="smartCreatePanel"
-                  role="menu"
-                  :aria-label="t('sidebar.newSmartPlaylist')"
-                  @keydown="onSmartCreateSubmenuKeydown"
-                >
-                  <button
-                    class="library-context-menu-item"
-                    type="button"
-                    :disabled="!!creatingPlaybackPreset"
-                    :aria-busy="creatingPlaybackPreset === 'recentPlayed'"
-                    role="menuitem"
-                    @click="createPlaybackPreset('recentPlayed')"
+            <div class="library-context-menu-separator" role="separator"></div>
+            <div class="library-context-menu-submenu-root">
+              <button
+                ref="smartCreateTrigger"
+                class="library-context-menu-item"
+                type="button"
+                role="menuitem"
+                aria-haspopup="menu"
+                :aria-expanded="!!smartCreateSubmenu"
+                aria-controls="sidebar-smart-create-submenu"
+                @click="toggleSmartCreateSubmenu"
+                @keydown.right.prevent.stop="enterSmartCreateSubmenu"
+                @keydown.down.prevent.stop="enterSmartCreateSubmenu"
+              >
+                <span class="i-ph-sparkle" aria-hidden="true"></span>
+                <span class="library-context-menu-text">{{ t('sidebar.newSmartPlaylist') }}</span>
+                <span
+                  class="library-context-menu-chevron"
+                  :class="smartCreateSubmenu ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                  aria-hidden="true"
+                ></span>
+              </button>
+              <Transition name="sidebar-smart-create-expand">
+                <div v-if="smartCreateSubmenu" class="sidebar-smart-create-submenu">
+                  <div
+                    id="sidebar-smart-create-submenu"
+                    ref="smartCreatePanel"
+                    role="menu"
+                    :aria-label="t('sidebar.newSmartPlaylist')"
+                    @keydown="onSmartCreateSubmenuKeydown"
                   >
-                    <PlaylistIcon kind="recentPlayed" />
-                    <span>{{ t('sidebar.recentPlayed') }}</span>
-                  </button>
-                  <div class="library-context-menu-separator" role="separator"></div>
-                  <button
-                    class="library-context-menu-item"
-                    type="button"
-                    :disabled="!!creatingPlaybackPreset"
-                    :aria-busy="creatingPlaybackPreset === 'mostListened'"
-                    role="menuitem"
-                    @click="createPlaybackPreset('mostListened')"
-                  >
-                    <PlaylistIcon kind="mostListened" />
-                    <span>{{ t('sidebar.mostListened') }}</span>
-                  </button>
-                  <div class="library-context-menu-separator" role="separator"></div>
-                  <button
-                    class="library-context-menu-item"
-                    type="button"
-                    role="menuitem"
-                    @click="openSmartPlaylistBuilder"
-                  >
-                    <PlaylistIcon kind="custom" />
-                    <span>{{ t('sidebar.customSmartPlaylist') }}</span>
-                  </button>
+                    <button
+                      class="library-context-menu-item"
+                      type="button"
+                      :disabled="!!creatingPlaybackPreset"
+                      :aria-busy="creatingPlaybackPreset === 'recentPlayed'"
+                      role="menuitem"
+                      @click="createPlaybackPreset('recentPlayed')"
+                    >
+                      <PlaylistIcon kind="recentPlayed" />
+                      <span>{{ t('sidebar.recentPlayed') }}</span>
+                    </button>
+                    <div class="library-context-menu-separator" role="separator"></div>
+                    <button
+                      class="library-context-menu-item"
+                      type="button"
+                      :disabled="!!creatingPlaybackPreset"
+                      :aria-busy="creatingPlaybackPreset === 'mostListened'"
+                      role="menuitem"
+                      @click="createPlaybackPreset('mostListened')"
+                    >
+                      <PlaylistIcon kind="mostListened" />
+                      <span>{{ t('sidebar.mostListened') }}</span>
+                    </button>
+                    <div class="library-context-menu-separator" role="separator"></div>
+                    <button
+                      class="library-context-menu-item"
+                      type="button"
+                      role="menuitem"
+                      @click="openSmartPlaylistBuilder"
+                    >
+                      <PlaylistIcon kind="custom" />
+                      <span>{{ t('sidebar.customSmartPlaylist') }}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </Transition>
+              </Transition>
+            </div>
+            <p v-if="createError" class="sidebar-create-error" role="alert">{{ t(createError) }}</p>
           </div>
-          <p v-if="createError" class="sidebar-create-error" role="alert">{{ t(createError) }}</p>
         </div>
-      </div>
+      </Transition>
 
       <div
         v-if="playlistContextMenu"

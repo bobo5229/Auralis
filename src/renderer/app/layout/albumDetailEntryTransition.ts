@@ -43,7 +43,7 @@ export function createAlbumDetailEntryTransition(options: Options) {
     }
     return null
   }
-  function usable(node: HTMLElement | null): node is HTMLElement {
+  function usable(node: HTMLElement | null, allowLoadingImage = false): node is HTMLElement {
     if (!node?.isConnected) return false
     const rect = node.getBoundingClientRect()
     const bounds = options.root()?.getBoundingClientRect()
@@ -53,8 +53,8 @@ export function createAlbumDetailEntryTransition(options: Options) {
     const img = node.querySelector('img')
     return Boolean(
       bounds &&
-      img?.complete &&
-      img.naturalWidth > 0 &&
+      img &&
+      (img.complete ? img.naturalWidth > 0 : allowLoadingImage) &&
       rect.width > 0 &&
       rect.height > 0 &&
       rect.left >= bounds.left &&
@@ -165,11 +165,21 @@ export function createAlbumDetailEntryTransition(options: Options) {
       enter(node: HTMLElement, done: () => void) {
         callbacks.add(done)
         options.started()
-        frame = requestAnimationFrame(() => {
+        const allowLoadingTarget = !reverse && !fromGallery
+        let retryTargetMount = allowLoadingTarget
+        const animateEntry = () => {
           frame = 0
           if (stopped) return
           const target = cover(node, !reverse)
-          const shared = !preference.matches && incomingSource && origin && root && usable(target)
+          const targetImage = target?.querySelector('img')
+          const canShare = !preference.matches && incomingSource && origin && root
+          if (canShare && retryTargetMount && !targetImage) {
+            retryTargetMount = false
+            frame = requestAnimationFrame(animateEntry)
+            return
+          }
+          // The loaded list cover paints the overlay while the detail image loads.
+          const shared = canShare && targetImage && usable(target, allowLoadingTarget)
           const duration = shared ? (reverse ? 200 : 240) : 120
           try {
             const work: Promise<unknown>[] = []
@@ -207,7 +217,6 @@ export function createAlbumDetailEntryTransition(options: Options) {
               root.append(overlay)
               const originalImage = originalSource?.querySelector<HTMLElement>('img')
               if (originalImage) style(originalImage, { visibility: 'hidden' })
-              const targetImage = target.querySelector<HTMLElement>('img')!
               style(targetImage, { visibility: 'hidden' })
               const sx = to.width / origin.width
               work.push(
@@ -234,7 +243,8 @@ export function createAlbumDetailEntryTransition(options: Options) {
           } catch {
             finish()
           }
-        })
+        }
+        frame = requestAnimationFrame(animateEntry)
       },
     }
     let initialVisibility = true

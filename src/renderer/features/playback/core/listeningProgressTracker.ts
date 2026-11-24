@@ -64,12 +64,13 @@ export class ListeningProgressTracker {
     }
   }
   start(trackId: number) {
-    if (this.closing || this.disposed) return
+    if (this.disposed) return
     this.end()
     this.trackId = trackId
     this.sessionId = crypto.randomUUID()
     this.sequence = 0
     this.playing = this.options.snapshot().playing
+    if (this.closing) return
     this.resetBaseline()
     this.timer = setInterval(() => this.sample(), 1000)
   }
@@ -145,6 +146,7 @@ export class ListeningProgressTracker {
     if (buffering) this.flush()
   }
   beginSeekingWithFallback() {
+    if (this.disposed || this.closing) return
     this.sample()
     this.seeking = true
     this.flush()
@@ -219,13 +221,17 @@ export class ListeningProgressTracker {
       this.sample()
       this.flush()
     }
-    if (this.timer) clearInterval(this.timer)
-    if (this.seekTimer) clearTimeout(this.seekTimer)
-    this.timer = this.seekTimer = undefined
+    this.stopSampling()
     this.trackId = null
     this.samples = []
     this.baseline = null
     this.buffering = this.seeking = false
+  }
+  private stopSampling() {
+    if (this.timer) clearInterval(this.timer)
+    if (this.seekTimer) clearTimeout(this.seekTimer)
+    this.timer = this.seekTimer = undefined
+    this.seeking = false
   }
   discardPendingRecords() {
     if (this.closing) return
@@ -250,8 +256,10 @@ export class ListeningProgressTracker {
     if (this.disposed) return
     // A previous failed attempt keeps its batches and may be retried explicitly.
     this.persistenceFailed = false
-    this.end()
+    this.sample()
+    this.flush()
     this.closing = true
+    this.stopSampling()
     if (this.retry) clearTimeout(this.retry)
     this.retry = undefined
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -263,12 +271,28 @@ export class ListeningProgressTracker {
           timer = setTimeout(() => reject(new Error('Listening progress shutdown timed out')), 2000)
         }),
       ])
-      this.dispose()
     } finally {
       // A timed-out drain must not dispatch more batches when its IPC settles later.
       active = false
       if (timer) clearTimeout(timer)
     }
+  }
+  resumeAfterFailedShutdown(): void {
+    if (!this.closing || this.disposed) return
+    this.closing = false
+    if (this.trackId !== null && this.trackId === this.options.snapshot().trackId) {
+      this.resetBaseline()
+      this.timer = setInterval(() => this.sample(), 1000)
+    } else {
+      this.trackId = null
+      this.baseline = null
+    }
+    if (this.epoch === null) void this.refreshEpoch()
+    else if (this.queue.length && !this.sending)
+      this.retry = setTimeout(() => {
+        this.retry = undefined
+        void this.persist()
+      }, 2000)
   }
   private async drain(isActive: () => boolean) {
     await this.epochReady

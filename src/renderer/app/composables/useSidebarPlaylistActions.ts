@@ -42,7 +42,7 @@ export function useSidebarPlaylistActions({
   onMenuKeydown,
 }: SidebarPlaylistActionsOptions) {
   const createPlaylistButton = ref<HTMLButtonElement | null>(null)
-  const createMenu = ref<{ x: number; y: number } | null>(null)
+  const createMenu = ref<{ anchor: HTMLElement } | null>(null)
   const smartCreateTrigger = ref<HTMLButtonElement | null>(null)
   const smartCreatePanel = ref<HTMLElement | null>(null)
   const smartCreateSubmenu = ref(false)
@@ -91,17 +91,15 @@ export function useSidebarPlaylistActions({
     )
   }
 
-  function openCreateMenu(): void {
-    if (!createPlaylistButton.value) return
+  function openCreateMenu(event?: MouseEvent): void {
+    const anchor = event?.currentTarget
+    const trigger = anchor instanceof HTMLElement ? anchor : createPlaylistButton.value
+    if (!trigger) return
     closePlaylistContextMenu()
     smartCreateSubmenu.value = false
     createError.value = ''
     if (!creatingRegularPlaylist.value) createdRegularPlaylistId = null
-    const rect = createPlaylistButton.value.getBoundingClientRect()
-    createMenu.value = {
-      x: Math.max(8, Math.min(rect.right - 190, window.innerWidth - 198)),
-      y: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 220)),
-    }
+    createMenu.value = { anchor: trigger }
   }
 
   function closeCreateMenu(): void {
@@ -185,9 +183,7 @@ export function useSidebarPlaylistActions({
   }
 
   function openSmartPlaylistBuilder(): void {
-    rememberSidebarModalTrigger(
-      document.querySelector<HTMLElement>('.app-sidebar .smart-playlist-add-button'),
-    )
+    rememberSidebarModalTrigger(createMenu.value?.anchor ?? createPlaylistButton.value)
     closeCreateMenu()
     isBuilderOpen.value = true
   }

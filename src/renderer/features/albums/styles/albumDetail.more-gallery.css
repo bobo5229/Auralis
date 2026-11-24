@@ -135,7 +135,6 @@
 }
 
 .album-more-gallery-visual {
-  position: relative;
   width: 100%;
   aspect-ratio: 1;
 }
@@ -165,39 +164,6 @@
   flex-shrink: 0;
 }
 
-.album-more-gallery-hint {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 32px;
-  height: 32px;
-  border-radius: 9999px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--auralis-surface-floating) 88%, transparent);
-  color: var(--auralis-text);
-  border: 1px solid var(--auralis-border-subtle);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 200ms cubic-bezier(0.25, 1, 0.5, 1),
-    background-color 200ms cubic-bezier(0.25, 1, 0.5, 1),
-    border-color 200ms cubic-bezier(0.25, 1, 0.5, 1);
-  z-index: 2;
-}
-
-.album-more-gallery-hint-icon {
-  width: 18px;
-  height: 18px;
-  display: inline-block;
-  flex-shrink: 0;
-}
-
 @media (hover: hover) {
   .album-more-gallery-card:not(:disabled):hover .album-more-gallery-cover {
     box-shadow:
@@ -211,16 +177,6 @@
 
   .album-more-gallery-card:not(:disabled):hover .album-more-gallery-placeholder {
     filter: brightness(0.94);
-  }
-
-  .album-more-gallery-card:not(:disabled):hover .album-more-gallery-hint {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .album-more-gallery-card:not(:disabled) .album-more-gallery-hint:hover {
-    background: color-mix(in srgb, var(--auralis-text) 12%, var(--auralis-surface-floating));
-    border-color: color-mix(in srgb, var(--auralis-text) 30%, transparent);
   }
 }
 
@@ -236,10 +192,6 @@
 
 .album-more-gallery-card:not(:disabled):focus-visible .album-more-gallery-placeholder {
   filter: brightness(0.94);
-}
-
-.album-more-gallery-card:not(:disabled):focus-visible .album-more-gallery-hint {
-  opacity: 1;
 }
 
 .album-more-gallery-meta {
@@ -268,7 +220,6 @@
 :where([data-reduced-motion='true']) .album-more-gallery-scroller,
 :where([data-reduced-motion='true']) .album-more-gallery-cover,
 :where([data-reduced-motion='true']) .album-more-gallery-image,
-:where([data-reduced-motion='true']) .album-more-gallery-placeholder,
-:where([data-reduced-motion='true']) .album-more-gallery-hint {
+:where([data-reduced-motion='true']) .album-more-gallery-placeholder {
   transition: none;
 }

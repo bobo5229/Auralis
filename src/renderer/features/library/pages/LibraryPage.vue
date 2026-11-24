@@ -847,10 +847,21 @@ onBeforeUnmount(() => {
 }
 .most-played-feature > :first-child {
   grid-row: 1 / -1;
-  border-right: 1px solid var(--auralis-border-subtle);
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
   padding-right: 24px;
+}
+.most-played-feature:not(.most-played-feature--single, .most-played-feature--stacked)
+  > :first-child {
+  /* Keep the space previously occupied by the 1px border. */
+  padding-right: 25px;
+}
+.most-played-feature:not(.most-played-feature--single, .most-played-feature--stacked)
+  > :first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 1px;
+  background: var(--auralis-border-subtle);
+  pointer-events: none;
 }
 .most-played-feature > :last-child:nth-child(2) {
   grid-row: 1 / -1;
@@ -861,9 +872,6 @@ onBeforeUnmount(() => {
 }
 .most-played-feature--single {
   grid-template-columns: minmax(0, 1fr);
-}
-.most-played-feature--single > :first-child {
-  border-right: 0;
 }
 .most-played-feature--stacked {
   grid-template-columns: minmax(0, 1fr);
@@ -877,7 +885,6 @@ onBeforeUnmount(() => {
 .most-played-feature--stacked > :first-child {
   flex-direction: row;
   align-items: center;
-  border-right: 0;
   padding-right: 12px;
 }
 .most-played-feature--stacked :deep(.most-played-track--lead .most-played-artwork) {

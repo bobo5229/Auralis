@@ -267,6 +267,48 @@ it('shares an overlapping shutdown attempt without sending the batch twice', asy
   expect(record).toHaveBeenCalledOnce()
 })
 
+it('resumes the same session after a sibling drain fails and excludes the suspended interval', async () => {
+  tick()
+  await tracker.shutdown()
+  tick()
+  tracker.resumeAfterFailedShutdown()
+  tracker.resumeAfterFailedShutdown()
+  time += 1000
+  date += 1000
+  snapshot.position++
+  await vi.advanceTimersByTimeAsync(1000)
+  await tracker.shutdown()
+  const [initial, resumed] = record.mock.calls.map(([batch]) => batch)
+  expect(resumed).toMatchObject({ sessionId: initial.sessionId, sequence: 2, trackId: 1 })
+  expect(resumed.samples).toEqual([expect.objectContaining({ startSeconds: 2, endSeconds: 3 })])
+})
+
+it('retries a failed batch unchanged and samples the new track selected while closing', async () => {
+  tick()
+  record.mockRejectedValueOnce(new Error('unavailable'))
+  await expect(tracker.shutdown()).rejects.toThrow('Unable to save')
+  snapshot = { ...snapshot, trackId: 2, position: 0 }
+  tracker.start(2)
+  tracker.resumeAfterFailedShutdown()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(record.mock.calls[1][0]).toEqual(record.mock.calls[0][0])
+  tick()
+  await tracker.shutdown()
+  const next = record.mock.calls[2][0]
+  expect(next).toMatchObject({ sequence: 1, trackId: 2 })
+  expect(next.sessionId).not.toBe(record.mock.calls[0][0].sessionId)
+})
+
+it('leaves an explicitly ended session stopped after exit is canceled', async () => {
+  await tracker.shutdown()
+  tracker.end()
+  tracker.resumeAfterFailedShutdown()
+  expect(vi.getTimerCount()).toBe(0)
+  tick()
+  await tracker.shutdown()
+  expect(record).not.toHaveBeenCalled()
+})
+
 it('does not replay final evidence after a concurrent history reset', async () => {
   tick()
   record.mockResolvedValueOnce({ ok: false, epoch: 1 })

@@ -6,7 +6,10 @@ import type {
   PlaybackAudioRuntime,
   PlaybackSource,
 } from '../audio/playbackAudioRuntime'
-import { EffectivePlayTracker } from '../core/effectivePlayTracker'
+import {
+  EffectivePlayTracker,
+  PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS,
+} from '../core/effectivePlayTracker'
 import { PlaybackNavigationSession } from '../core/playbackNavigationSession'
 import { createMissingTrackFilter } from '../core/playbackQueueState'
 import { getAlbumIdentity } from '../core/playbackAlbumIdentity'
@@ -1138,14 +1141,20 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   })
 
   const unsubscribeShutdown = deps.onPrepareShutdown?.(async () => {
+    const deadline = performance.now() + PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS
     const results = await Promise.allSettled([
       effectivePlayTracker.shutdown(),
       listeningProgress?.shutdown(),
     ])
     const failure = results.find((result) => result.status === 'rejected')
-    if (failure) {
-      effectivePlayTracker.resumeAfterFailedShutdown(audioRuntime.getSnapshot().trackId)
-      throw failure.reason
+    try {
+      if (failure) throw failure.reason
+      // A track can finish while the listening batches are still being saved.
+      await effectivePlayTracker.shutdown(Math.max(0, deadline - performance.now()))
+    } catch (error) {
+      effectivePlayTracker.resumeAfterFailedShutdown()
+      listeningProgress?.resumeAfterFailedShutdown()
+      throw error
     }
   })
 

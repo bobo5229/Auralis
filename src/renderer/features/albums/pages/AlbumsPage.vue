@@ -441,6 +441,13 @@ defineExpose<AlbumLayoutTransitionParticipant>(layoutTransition)
   padding-top: 0;
 }
 
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  .albums-page :deep(.album-card-cover:is(:hover, :has(:focus-visible)) .album-card-play) {
+    -webkit-backdrop-filter: var(--auralis-frosted-surface-filter);
+    backdrop-filter: var(--auralis-frosted-surface-filter);
+  }
+}
+
 .albums-page-body {
   display: flex;
   flex-direction: column;

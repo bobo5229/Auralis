@@ -24,8 +24,7 @@ export function createAlbumSurfaceSynchronization(
   let disposed = false
   let observing = false
   let observedLyrics: HTMLElement | null = null
-  const surfaceSelector =
-    '.album-detail-background, .album-more-gallery, .album-hero-content-stage, .now-playing-panel'
+  const surfaceSelector = '.album-more-gallery, .album-hero-content-stage, .now-playing-panel'
   const lyricsObserver = new MutationObserver(() => schedule())
   const shellObserver = new MutationObserver(() => schedule())
   const observer = new MutationObserver((records) => {
@@ -110,9 +109,6 @@ export function createAlbumSurfaceSynchronization(
     const mainReference = referenceFor(main!)
     const moreReference = referenceFor(clock!)
     const lyricsReference = referenceFor(lyricsClock!)
-    for (const target of main!.querySelectorAll<HTMLElement>('.album-detail-background')) {
-      synchronize(target, undefined, mainReference)
-    }
     for (const target of main!.querySelectorAll<HTMLElement>('.album-hero-content-stage')) {
       synchronize(target, '::before', mainReference)
     }

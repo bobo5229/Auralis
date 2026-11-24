@@ -62,6 +62,9 @@ vi.mock('@renderer/shared/artwork/useArtworkPalette', async (importOriginal) => 
     }),
   }
 })
+vi.mock('@renderer/shared/artwork/background/FluidArtworkBackground.vue', () => ({
+  default: { render: () => h('div', { class: 'album-flow-probe' }) },
+}))
 vi.mock('./features/playback/composables/usePlayback', () => ({
   usePlayback: () => ({
     state: { currentTrackId: 7, currentTrack: { id: 7, artworkCacheKey: 'playing-cover' } },
@@ -456,6 +459,7 @@ describe('App shell composition', () => {
       expect(shell.style.getPropertyValue(name)).toBeTruthy()
     }
     expect(page.animations).toHaveLength(0)
+    expect(shell.querySelector('.album-flow-probe')).toBeNull()
   })
 
   it('accepts a late palette and retains user color preferences', async () => {

@@ -10,7 +10,7 @@ const MAX_COUNTABLE_DURATION_SECONDS = 24 * 60 * 60
 const SEEK_FALLBACK_MS = 300
 const RECORD_RETRY_BASE_MS = 1000
 const RECORD_RETRY_MAX_MS = 30_000
-const SHUTDOWN_TIMEOUT_MS = 2000
+export const PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS = 2000
 
 export interface EffectivePlayPayload {
   trackId: number
@@ -98,11 +98,10 @@ export class EffectivePlayTracker {
   }
 
   end(naturallyEnded = false): void {
-    this.suspendedSession = null
+    const session = this.session ?? this.suspendedSession
     // The backend may already expose the next track (or idle). Use the old
     // session's duration and playback state to settle its final interval.
-    if (this.session) {
-      const session = this.session
+    if (session) {
       // An unseeked track reaching its natural end proves full playback even
       // when audio starts or ends between renderer notifications.
       if (
@@ -114,8 +113,9 @@ export class EffectivePlayTracker {
       ) {
         session.realPlayedSeconds = Math.max(session.realPlayedSeconds, session.durationSeconds)
       }
-      this.accumulate(session)
+      this.accumulate(session, session === this.session)
     }
+    this.suspendedSession = null
     this.clearSession()
   }
 
@@ -241,7 +241,9 @@ export class EffectivePlayTracker {
       nextAttemptAt: this.monotonicNow(),
     }
     this.pendingRecords.set(session.sessionId, pending)
-    void this.persist(pending)
+    // A suspended natural end can arrive while another shutdown write is pending.
+    // Leave its outcome for the drain (or the recovered retry scheduler) to observe.
+    if (session !== this.suspendedSession) void this.persist(pending)
   }
 
   private clearSeekFallback(): void {
@@ -314,9 +316,9 @@ export class EffectivePlayTracker {
     )
   }
 
-  shutdown(): Promise<void> {
+  shutdown(timeoutMs = PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS): Promise<void> {
     if (this.shutdownTask) return this.shutdownTask
-    const task = this.drainForShutdown()
+    const task = this.drainForShutdown(timeoutMs)
     this.shutdownTask = task
     const clear = () => {
       this.shutdownTask = null
@@ -325,7 +327,7 @@ export class EffectivePlayTracker {
     return task
   }
 
-  private async drainForShutdown(): Promise<void> {
+  private async drainForShutdown(timeoutMs: number): Promise<void> {
     if (this.disposed) return
     this.closing = true
     this.sample()
@@ -338,46 +340,46 @@ export class EffectivePlayTracker {
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const writes = Array.from(this.pendingRecords.values(), async (pending) => {
-        // Join any active IPC first. Retry transient failures with the original
-        // payload, including records waiting for their normal backoff timer.
-        if (pending.inFlight && (await pending.inFlight)) return true
-        if (!active || this.pendingRecords.get(pending.payload.sessionId) !== pending) return false
-        return this.persist(pending)
-      })
-      const saved = await Promise.race([
-        Promise.all(writes),
+      const flush = async () => {
+        while (active && this.pendingRecords.size) {
+          const saved = await Promise.all(
+            Array.from(this.pendingRecords.values(), async (pending) => {
+              if (pending.inFlight && (await pending.inFlight)) return true
+              if (!active || this.pendingRecords.get(pending.payload.sessionId) !== pending)
+                return false
+              return this.persist(pending)
+            }),
+          )
+          if (saved.includes(false)) throw new Error('Unable to save final effective play counts')
+        }
+      }
+      await Promise.race([
+        flush(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error('Effective play shutdown timed out')),
-            SHUTDOWN_TIMEOUT_MS,
+            timeoutMs,
           )
         }),
       ])
-      if (saved.includes(false)) throw new Error('Unable to save final effective play counts')
     } finally {
       active = false
       if (timer) clearTimeout(timer)
     }
   }
 
-  resumeAfterFailedShutdown(trackId: number | null): void {
+  resumeAfterFailedShutdown(): void {
     if (this.disposed || !this.closing) return
     this.closing = false
-    const previous = this.suspendedSession
+    this.session = this.suspendedSession
     this.suspendedSession = null
-    if (trackId !== null) {
-      if (previous?.trackId === trackId) {
-        this.session = previous
-        previous.lastSampleAt = this.monotonicNow()
-        if (this.options.isPlaybackCountable(trackId)) {
-          previous.isPlaying = true
-          previous.hasPlayed = true
-        }
-        this.sampleTimer = setInterval(() => this.sample(), PLAY_COUNT_TICK_MS)
-      } else {
-        this.start(trackId)
+    if (this.session) {
+      this.session.lastSampleAt = this.monotonicNow()
+      if (this.options.isPlaybackCountable(this.session.trackId)) {
+        this.session.isPlaying = true
+        this.session.hasPlayed = true
       }
+      this.sampleTimer = setInterval(() => this.sample(), PLAY_COUNT_TICK_MS)
     }
     this.scheduleRetry()
   }

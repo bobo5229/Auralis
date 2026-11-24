@@ -10,7 +10,6 @@ export type SidebarIconKind =
   | 'mostListened'
   | 'recentAdded'
   | 'custom'
-  | 'filters'
   | 'refresh'
   | 'sun'
   | 'moon'
@@ -70,12 +69,6 @@ defineProps<{ kind: SidebarIconKind }>()
       </template>
       <template v-else-if="kind === 'custom'">
         <path d="M2 5h20M6 12h12m-9 7h6" />
-      </template>
-      <template v-else-if="kind === 'filters'">
-        <circle cx="5" cy="12" r="2" />
-        <circle cx="19" cy="6" r="2" />
-        <circle cx="19" cy="18" r="2" />
-        <path d="M7 12h4m0 0V6h6m-6 6v6h6" />
       </template>
       <template v-else-if="kind === 'refresh'">
         <path d="M3 12a9 9 0 0 1 15.4-6.4L21 8.5M21 3v5.5h-5.5" />

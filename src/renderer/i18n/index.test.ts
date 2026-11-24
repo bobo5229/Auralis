@@ -127,8 +127,8 @@ describe('UI locale preference and live state', () => {
   })
   it('selects English singular and plural messages using the numeric count', () => {
     i18n.global.locale.value = 'en'
-    expect(i18n.global.t('facets.trackCount', { count: 1 })).toBe('1 track')
-    expect(i18n.global.t('facets.trackCount', { count: 2 })).toBe('2 tracks')
+    expect(i18n.global.t('albums.cd.trackCount', { count: 1 })).toBe('1 track')
+    expect(i18n.global.t('albums.cd.trackCount', { count: 2 })).toBe('2 tracks')
   })
 })
 

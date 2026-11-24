@@ -281,11 +281,44 @@ describe('EffectivePlayTracker', () => {
     await tracker.shutdown()
     tracker.setPlaying(true)
     tracker.setPlaying(false)
-    tracker.resumeAfterFailedShutdown(7)
+    tracker.resumeAfterFailedShutdown()
     tracker.end(true)
     expect(recordEffectivePlay).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ trackId: 7 }),
     )
+  })
+
+  it('drains a suspended natural end arriving behind an in-flight write and retains a failed payload', async () => {
+    tracker.dispose()
+    tracker = new EffectivePlayTracker({
+      isPlaybackCountable: () => true,
+      getDurationSeconds: () => duration,
+      getThresholdPercent: () => 100,
+      recordEffectivePlay,
+    })
+    let release!: (result: { ok: boolean }) => void
+    recordEffectivePlay
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve
+          }),
+      )
+      .mockRejectedValueOnce(new Error('busy'))
+    tracker.start(7)
+    tracker.end(true)
+    tracker.start(8)
+    const failed = expect(tracker.shutdown()).rejects.toThrow('Unable to save')
+    tracker.end(true)
+    release({ ok: true })
+    await failed
+    expect(recordEffectivePlay.mock.calls.map(([play]) => play.trackId)).toEqual([7, 8])
+    tracker.resumeAfterFailedShutdown()
+    expect(tracker.hasSession(8)).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    const records = recordEffectivePlay.mock.calls.map(([play]) => play)
+    expect(records).toHaveLength(3)
+    expect(records[2]).toBe(records[1])
   })
 
   it('keeps a failed exit retryable without scheduling another background write', async () => {

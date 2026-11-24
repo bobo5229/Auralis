@@ -33,7 +33,12 @@ const fixture = vi.hoisted(() => ({
   listTrackCounts: vi.fn(),
   playlistChanged: new Set<(event: { kind: string; reason: string }) => void>(),
   changed: new Set<(event: { reason: string }) => void>(),
-  positions: [] as { dispose: ReturnType<typeof vi.fn> }[],
+  positions: [] as {
+    dispose: ReturnType<typeof vi.fn>
+    reference: unknown
+    placement?: string
+    fallbackPlacements?: string[]
+  }[],
 }))
 vi.mock('@renderer/shared/ipc/client', () => ({
   auralis: {
@@ -104,27 +109,6 @@ vi.mock('@renderer/features/playback/composables/usePlayback', () => ({
     clearError: fixture.clearPlaybackError,
   }),
 }))
-vi.mock('@renderer/features/facets/components/FacetsDialog.vue', async () => {
-  const { defineComponent, h } = await import('vue')
-  return {
-    default: defineComponent({
-      props: { open: Boolean },
-      emits: ['openAlbum', 'close'],
-      setup:
-        (props, { emit }) =>
-        () =>
-          props.open
-            ? h('button', {
-                class: 'facet-album-stub',
-                onClick: () => {
-                  emit('openAlbum', { albumArtist: 'A; B', albumTitle: 'Shared' })
-                  emit('close')
-                },
-              })
-            : null,
-    }),
-  }
-})
 vi.mock('@renderer/features/smartPlaylists/components/SmartPlaylistBuilderDialog.vue', async () => {
   const { h } = await import('vue')
   return {
@@ -142,10 +126,17 @@ vi.mock('@renderer/features/settings/utils/settingsContentLoader', () => ({
 vi.mock('focus-trap', () => ({ createFocusTrap: vi.fn() }))
 vi.mock('@renderer/shared/floating/floatingPosition', () => ({
   pointReference: vi.fn(),
-  startFloatingPosition: (options: { floating: HTMLElement; onPosition: () => void }) => {
+  startFloatingPosition: (options: {
+    floating: HTMLElement
+    reference: unknown
+    placement?: string
+    fallbackPlacements?: string[]
+    onPosition: (result: { placement: string }) => void
+  }) => {
     options.floating.style.visibility = 'visible'
-    options.onPosition()
-    const position = { dispose: vi.fn(), update: vi.fn() }
+    options.onPosition({ placement: options.placement ?? 'bottom-start' })
+    const { reference, placement, fallbackPlacements } = options
+    const position = { dispose: vi.fn(), update: vi.fn(), reference, placement, fallbackPlacements }
     fixture.positions.push(position)
     return position
   },
@@ -613,6 +604,38 @@ describe('AppSidebar playlist operations', () => {
     await settle()
   })
 
+  it('anchors the empty-state menu to its own button and closes on Tab', async () => {
+    fixture.items = []
+    await mount()
+    const button = find('.sidebar-playlist-empty-action')
+    dispatch(button, 'click')
+    await settle()
+    const menu = find('#sidebar-create-menu')
+    const position = fixture.positions.at(-1)!
+    expect(position.reference).toBe(button)
+    expect(position.placement).toBe('bottom-end')
+    expect(position.fallbackPlacements).toEqual(['top-end'])
+    expect(menu.props['data-entry-side']).toBe('bottom')
+    const tab = new Event('keydown', { cancelable: true })
+    Object.assign(tab, { key: 'Tab' })
+    ;(menu.props.onKeydownCapture as (event: Event) => void)(tab)
+    expect(doc.activeElement).toBe(button)
+    expect(tab.defaultPrevented).toBe(false)
+    await settle()
+    expect(doc.body.querySelector('#sidebar-create-menu')).toBeNull()
+    expect(position.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('anchors to the right in the collapsed sidebar', async () => {
+    useSidebarLayout().setSidebarCollapsed(true)
+    await mount()
+    const menu = await openCreate()
+    const position = fixture.positions.at(-1)!
+    expect(position.reference).toBe(find('.smart-playlist-add-button'))
+    expect(position.placement).toBe('right-start')
+    expect(menu.props['data-entry-side']).toBe('right')
+  })
+
   it('opens nested creation menus, returns focus and keeps resize disabled until closing', async () => {
     await mount()
     const menu = await openCreate()
@@ -759,22 +782,6 @@ describe('AppSidebar playlist operations', () => {
     expect(find('.builder-stub').props.trigger).toBe(find('.smart-playlist-add-button'))
     expect(doc.body.querySelector('#sidebar-create-menu')).toBeNull()
     expect(find('.sidebar-resize-handle').props['aria-disabled']).toBe(true)
-  })
-
-  it('routes the facet album event with its exact identity and closes the panel', async () => {
-    await mount()
-    const trigger = doc.body
-      .querySelectorAll('.sidebar-tool-button')
-      .find((button) => button.props['aria-label'] === 'sidebar.tool.facetsPanel')!
-    dispatch(trigger, 'click')
-    await settle()
-    dispatch(find('.facet-album-stub'), 'click')
-    await settle()
-    expect(fixture.push).toHaveBeenCalledExactlyOnceWith({
-      name: 'album-detail',
-      query: { artist: 'A; B', title: 'Shared' },
-    })
-    expect(doc.body.querySelector('.facet-album-stub')).toBeNull()
   })
 })
 

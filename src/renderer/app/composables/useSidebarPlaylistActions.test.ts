@@ -164,20 +164,19 @@ function setup() {
 }
 
 describe('sidebar playlist action sessions', () => {
-  it('clamps create coordinates and clears competing menu drafts', () => {
+  it('anchors creation to the invoking button and clears competing menu drafts', () => {
     const f = setup()
     f.open()
     f.s.createError.value = 'old'
     f.s.smartCreateSubmenu.value = true
-    f.button.rect = { right: 20, bottom: 900 }
     f.s.openCreateMenu()
-    expect(f.s.createMenu.value).toEqual({ x: 8, y: 580 })
+    expect(f.s.createMenu.value?.anchor).toBe(f.button)
     expect(f.s.playlistContextMenu.value).toBeNull()
     expect(f.s.createError.value).toBe('')
     expect(f.s.smartCreateSubmenu.value).toBe(false)
-    f.button.rect = { right: 2000, bottom: -100 }
-    f.s.openCreateMenu()
-    expect(f.s.createMenu.value).toEqual({ x: 802, y: 8 })
+    const emptyAction = new ElementHost()
+    f.s.openCreateMenu({ currentTarget: emptyAction } as unknown as MouseEvent)
+    expect(f.s.createMenu.value?.anchor).toBe(emptyAction)
     f.s.closeCreateMenu()
     f.s.createPlaylistButton.value = null
     f.s.openCreateMenu()
