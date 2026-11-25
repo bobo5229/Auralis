@@ -30,7 +30,7 @@ function album(key = 'one'): AlbumSummary {
     tracks: [],
   }
 }
-function fixture(options: { first?: boolean; requested?: string; index?: boolean } = {}) {
+function fixture(options: { first?: boolean; requested?: string } = {}) {
   const load = vi.fn(async () => [album()])
   const claim = vi.fn(async () => ({ firstEntry: options.first ?? true }))
   const stage = { focus: vi.fn() }
@@ -65,7 +65,6 @@ function fixture(options: { first?: boolean; requested?: string; index?: boolean
       back: vi.fn(),
       claimStartupEntry: claim,
       requestedAlbumKey: options.requested ?? null,
-      fromIndexViewSwitch: options.index ?? false,
     })
     const data = useCdAlbumLoadSession({
       catalogSession: { load },
@@ -120,7 +119,7 @@ describe('CD catalog and scene coordination', () => {
     expect(f.claim).toHaveBeenCalledOnce()
     expect(f.controller.setAlbums).toHaveBeenLastCalledWith(f.albumInfo.value, false, undefined)
   })
-  it.each([{ requested: 'one' }, { index: true }, { first: false }])(
+  it.each([{ requested: 'one' }, { first: false }])(
     'preserves the entry/target policy for %j',
     async (options) => {
       const f = fixture(options)

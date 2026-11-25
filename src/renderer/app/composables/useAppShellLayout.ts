@@ -42,7 +42,6 @@ interface AppShellLayoutOptions {
   isSettingsOpen: Readonly<Ref<boolean>>
   pageParameters: PageParameters
   prepareForDisplay(): Promise<void> | undefined
-  syncCdViewSwitch(): void
   getAlbumDetailColors(): Record<string, string>
   releaseAlbumDetailColors(): void
 }
@@ -56,7 +55,6 @@ export function useAppShellLayout({
   isSettingsOpen,
   pageParameters,
   prepareForDisplay,
-  syncCdViewSwitch,
   getAlbumDetailColors,
   releaseAlbumDetailColors,
 }: AppShellLayoutOptions) {
@@ -110,7 +108,7 @@ export function useAppShellLayout({
   })
 
   const isCdCanvas = computed(() => {
-    return route.name === 'cd-albums' || route.name === 'cd-album-index'
+    return route.name === 'cd-albums'
   })
 
   const { sidebarFullHeight, sidebarCollapsed, sidebarWidth } = useSidebarLayout()
@@ -235,7 +233,6 @@ export function useAppShellLayout({
     route,
     router,
     mainRef,
-    syncCdViewSwitch,
     getAlbumDetailColors,
     releaseAlbumDetailColors,
     beforeNavigate: () => {
@@ -245,7 +242,6 @@ export function useAppShellLayout({
   })
   watch(displayMode, () => routeTransitions.cancelAlbumNavigation())
   const {
-    cdIndexSlideDirection,
     isAlbumDetailEntering,
     albumDetailColorReady,
     isAlbumRouteTransitioning,
@@ -366,7 +362,6 @@ export function useAppShellLayout({
     onLyricsWidthPointerDown,
     onLyricsWidthKeyDown,
     resetLyricsWidth,
-    cdIndexSlideDirection,
     isAlbumDetailEntering,
     albumDetailColorReady,
     isAlbumRouteTransitioning,

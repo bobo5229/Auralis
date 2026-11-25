@@ -81,7 +81,6 @@ function fixture() {
       back,
       claimStartupEntry: vi.fn(async () => ({ firstEntry: true })),
       requestedAlbumKey: null,
-      fromIndexViewSwitch: false,
     }),
   )!
   const page = markRaw(new ElementStub())
@@ -326,11 +325,10 @@ describe('useCdRoomScene', () => {
     expect(f.back).toHaveBeenCalledOnce()
   })
 
-  it('keeps existing view-switch focus and stops navigation only when focus leaves the page', () => {
+  it('focuses the stage on entry and stops navigation only when focus leaves the page', () => {
     const f = fixture()
-    f.doc.activeElement.closest.mockReturnValue({})
     f.scene.mount()
-    expect(f.stage.focus).not.toHaveBeenCalled()
+    expect(f.stage.focus).toHaveBeenCalledWith({ preventScroll: true })
     f.page.contains.mockReturnValue(true)
     f.scene.onBrowseFocusOut({ relatedTarget: new ElementStub() } as unknown as FocusEvent)
     expect(f.controller.stopKeyboardNavigation).not.toHaveBeenCalled()

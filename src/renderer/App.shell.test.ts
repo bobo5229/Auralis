@@ -17,10 +17,6 @@ import {
 import { albumDetailColors, cssAlbumColor } from './features/albums/albumDetailColors'
 import { albumIdentityKey } from '@shared/utils/albumIdentity'
 import {
-  beginCdViewSwitchTransition,
-  clearCdViewSwitchTransition,
-} from './features/albums/utils/cdViewSwitchTransition'
-import {
   ShellTestElement,
   ShellTestRect,
   ShellTestStyle,
@@ -40,7 +36,6 @@ const fixture = vi.hoisted(() => ({
   finish: vi.fn(async () => {}),
   cancel: vi.fn(),
   prepareDisplay: vi.fn(async () => {}),
-  syncCd: vi.fn(),
   paletteReady: null as unknown as Ref<boolean>,
   detailCover: false,
   detailCoverKey: 'test-cover',
@@ -176,14 +171,6 @@ vi.mock('./features/settings/components/SettingsDialog.vue', () => ({
 }))
 vi.mock('./app/layout/PageParameterPanel.vue', () => ({
   default: { render: () => h('div', { class: 'test-parameters' }) },
-}))
-vi.mock('./features/albums/components/CdViewSwitch.vue', () => ({
-  default: {
-    setup(_props: unknown, { expose }: { expose: (value: unknown) => void }) {
-      expose({ syncToCurrent: fixture.syncCd })
-      return () => h('div', { class: 'test-cd-switch' })
-    },
-  },
 }))
 vi.mock('./app/layout/NowPlayingPanel.vue', () => ({
   default: {
@@ -840,14 +827,13 @@ describe('App shell composition', () => {
     expect(doc.activeElement).toBe(button)
   })
 
-  it('selects CD directional transitions only for the switch intent', async () => {
-    await mount('cd-albums')
-    const intent = beginCdViewSwitchTransition('browse', 'index')
-    await navigate('cd-album-index')
-    expect(fixture.hooks.name).toBe('cd-index-slide')
-    hook('onEnter', new ShellTestElement())
-    expect(fixture.syncCd).toHaveBeenCalledWith(true)
-    clearCdViewSwitchTransition(intent)
+  it('fades into and out of the record room and hides lyrics while inside', async () => {
+    await mount('albums')
+    await navigate('cd-albums')
+    expect(fixture.hooks.name).toBe('cd-canvas-fade')
     expect(doc.body.querySelector('.now-playing-panel')).toBeNull()
+    await navigate('albums')
+    expect(fixture.hooks.name).toBe('cd-canvas-fade')
+    expect(doc.body.querySelector('.now-playing-panel')).not.toBeNull()
   })
 })

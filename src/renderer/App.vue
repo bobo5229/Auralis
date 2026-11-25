@@ -11,8 +11,6 @@ import PlayerBar from './app/layout/PlayerBar.vue'
 import FullscreenPlayerOverlay from './app/layout/FullscreenPlayerOverlay.vue'
 import SettingsDialog from '@renderer/features/settings/components/SettingsDialog.vue'
 import PageParameterPanel from './app/layout/PageParameterPanel.vue'
-import CdViewSwitch from './features/albums/components/CdViewSwitch.vue'
-import { provideCdViewSwitchVisibility } from './features/albums/composables/useCdViewSwitchVisibility'
 import { useCdCanvasTheme } from '@renderer/features/albums/composables/useCdCanvasTheme'
 import { useSystemMediaIntegration } from '@renderer/features/playback/composables/useSystemMediaIntegration'
 import { usePlayerDisplayMode } from '@renderer/features/playback/composables/usePlayerDisplayMode'
@@ -121,8 +119,6 @@ const detailColorStyle = computed<CSSProperties>(
   () => frozenDetailColorStyle.value ?? liveDetailColorStyle.value,
 )
 const { cdCanvasTheme } = useCdCanvasTheme()
-const cdBrowseViewSwitchVisible = provideCdViewSwitchVisibility()
-const cdViewSwitchRef = ref<InstanceType<typeof CdViewSwitch> | null>(null)
 useSystemMediaIntegration()
 const { displayMode } = usePlayerDisplayMode()
 const { sidebarCollapsed } = useSidebarLayout()
@@ -160,7 +156,6 @@ const {
   onLyricsWidthPointerDown,
   onLyricsWidthKeyDown,
   resetLyricsWidth,
-  cdIndexSlideDirection,
   isAlbumDetailEntering,
   isAlbumRouteTransitioning,
   isAlbumRouteInteractionLocked,
@@ -196,7 +191,6 @@ const {
   isSettingsOpen,
   pageParameters,
   prepareForDisplay: () => nowPlayingPanelRef.value?.prepareForDisplay(),
-  syncCdViewSwitch: () => cdViewSwitchRef.value?.syncToCurrent(true),
 })
 watch(
   isAlbumRouteTransitioning,
@@ -356,13 +350,6 @@ onBeforeUnmount(cancelLateColorTransition)
         tabindex="-1"
         :inert="isAlbumRouteInteractionLocked"
       >
-        <CdViewSwitch
-          v-if="isCdCanvas"
-          v-show="route.name === 'cd-album-index' || cdBrowseViewSwitchVisible"
-          ref="cdViewSwitchRef"
-          :current="route.name === 'cd-album-index' ? 'index' : 'browse'"
-          :transitioning="cdIndexSlideDirection !== null"
-        />
         <RouterView v-slot="{ Component, route: viewRoute }">
           <Transition
             :name="transitionName ?? undefined"

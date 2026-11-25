@@ -24,7 +24,6 @@ interface Options {
   back: () => void
   claimStartupEntry: () => Promise<{ firstEntry: boolean }>
   requestedAlbumKey: string | null
-  fromIndexViewSwitch: boolean
 }
 
 /** Owns the imperative stage, its input, entry policy and cancellable scene effects. */
@@ -122,11 +121,7 @@ export function useCdRoomScene(options: Options) {
       initialEntry && albums.some((album) => album.key === options.requestedAlbumKey)
         ? options.requestedAlbumKey
         : null
-    controller?.setAlbums(
-      albums,
-      firstRuntimeEntry && !targetKey && !options.fromIndexViewSwitch,
-      targetKey ?? undefined,
-    )
+    controller?.setAlbums(albums, firstRuntimeEntry && !targetKey, targetKey ?? undefined)
     if (targetKey) controller?.setFocused(true, 'fade')
   }
 
@@ -333,9 +328,7 @@ export function useCdRoomScene(options: Options) {
     syncMaterialAppearance()
     syncPlaybackRing()
     stopPlaybackRingWatch = watch(options.playbackRing, syncPlaybackRing)
-    if (!document.activeElement?.closest('.cd-view-switch')) {
-      stageRef.value.focus({ preventScroll: true })
-    }
+    stageRef.value.focus({ preventScroll: true })
     return true
   }
 

@@ -1,8 +1,3 @@
-.app-main {
-  --cd-view-switch-duration: 240ms;
-  --cd-view-switch-easing: cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 .cd-canvas-fade-enter-active {
   transition: opacity 240ms ease-out;
 }
@@ -15,89 +10,14 @@
   opacity: 0;
 }
 
-.cd-index-slide-enter-active,
-.cd-index-slide-leave-active,
-.cd-index-slide-return-enter-active,
-.cd-index-slide-return-leave-active {
-  transition: opacity var(--cd-view-switch-duration) var(--cd-view-switch-easing);
-}
-
-.cd-index-slide-enter-active,
-.cd-index-slide-return-enter-active {
-  z-index: 2;
-}
-
-/* Keep both canvases in the same area while their content crossfades. */
-.app-main > .cd-page.cd-index-slide-leave-active,
-.app-main > .cd-index-page.cd-index-slide-return-leave-active {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-}
-
-/* Move content independently so page backgrounds and the shared switch stay still. */
-:is(
-    .cd-index-slide-enter-active,
-    .cd-index-slide-leave-active,
-    .cd-index-slide-return-enter-active,
-    .cd-index-slide-return-leave-active
-  )
-  > * {
-  transition: translate var(--cd-view-switch-duration) var(--cd-view-switch-easing);
-}
-
-.cd-index-slide-enter-from,
-.cd-index-slide-leave-to,
-.cd-index-slide-return-enter-from,
-.cd-index-slide-return-leave-to {
-  opacity: 0;
-}
-
-.cd-index-slide-enter-from > *,
-.cd-index-slide-return-leave-to > * {
-  translate: 24px 0;
-}
-
-.cd-index-slide-leave-to > *,
-.cd-index-slide-return-enter-from > * {
-  translate: -24px 0;
-}
-
 :where([data-reduced-motion='true'])
-  :is(
-    .cd-canvas-fade-enter-active,
-    .cd-canvas-fade-leave-active,
-    .cd-index-slide-enter-active,
-    .cd-index-slide-leave-active,
-    .cd-index-slide-return-enter-active,
-    .cd-index-slide-return-leave-active
-  ),
-:where([data-reduced-motion='true'])
-  :is(
-    .cd-index-slide-enter-active,
-    .cd-index-slide-leave-active,
-    .cd-index-slide-return-enter-active,
-    .cd-index-slide-return-leave-active
-  )
-  > * {
+  :is(.cd-canvas-fade-enter-active, .cd-canvas-fade-leave-active) {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cd-canvas-fade-enter-active,
-  .cd-canvas-fade-leave-active,
-  .cd-index-slide-enter-active,
-  .cd-index-slide-leave-active,
-  .cd-index-slide-return-enter-active,
-  .cd-index-slide-return-leave-active,
-  :is(
-      .cd-index-slide-enter-active,
-      .cd-index-slide-leave-active,
-      .cd-index-slide-return-enter-active,
-      .cd-index-slide-return-leave-active
-    )
-    > * {
+  .cd-canvas-fade-leave-active {
     transition: none;
   }
 }

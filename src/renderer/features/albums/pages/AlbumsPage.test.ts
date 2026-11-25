@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   tracks: [] as TrackListItem[],
   playbackState: null as null | { currentTrackId: number | null },
   play: vi.fn(),
+  push: vi.fn(),
   changed: null as null | ((event: { reason: string }) => void),
   route: { name: 'albums' },
   beforeLeave: null as null | (() => void),
@@ -50,7 +51,7 @@ vi.mock('@renderer/shared/catalog/libraryCatalogClient', () => ({
 }))
 vi.mock('vue-router', () => ({
   useRoute: () => fixture.route,
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: fixture.push }),
   onBeforeRouteLeave: (callback: () => void) => {
     fixture.beforeLeave = callback
   },
@@ -688,6 +689,19 @@ describe('AlbumsPage context menu grouping', () => {
     expect(doc.activeElement.dataset.albumMenuAction).toBe('play')
     expect(rows(menu)).toEqual(['play', 'insert', '|', 'open-in-cd', '|', 'open-in-explorer'])
   })
+  it('opens the selected album directly in the record room', async () => {
+    const menu = await openMenu()
+    await key(menu, 'ArrowDown')
+    expect(doc.activeElement.dataset.albumMenuAction).toBe('open-in-cd')
+    ;(doc.activeElement.props.onClick as () => void)()
+    await settle()
+    expect(fixture.push).toHaveBeenCalledExactlyOnceWith({
+      name: 'cd-albums',
+      query: { artist: 'Artist', title: 'Album 0' },
+    })
+    expect(find('library-context-menu')).toBeUndefined()
+  })
+
   it('skips unavailable playback actions and preserves the play event', async () => {
     const menu = await openMenu()
     expect(rows(menu)).toEqual(['play', 'insert', '|', 'open-in-cd', '|', 'open-in-explorer'])

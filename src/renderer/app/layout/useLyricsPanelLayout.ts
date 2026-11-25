@@ -83,7 +83,7 @@ export function useLyricsPanelLayout(options: UseLyricsPanelLayoutOptions = {}) 
 
   const isCdCanvas = computed(() => {
     const name = String(route?.name ?? '')
-    return name === 'cd-albums' || name === 'cd-album-index'
+    return name === 'cd-albums'
   })
 
   // Fullscreen covers the shell. Keep its columns stable while disabling panel controls.

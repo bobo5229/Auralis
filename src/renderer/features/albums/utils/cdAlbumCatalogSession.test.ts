@@ -3,7 +3,6 @@ import type { AuralisApi } from '@shared/ipc/api'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { createLibraryCatalogViewIndex } from '@renderer/features/library/utils/libraryCatalogViewIndex'
 import { createCdAlbumCatalogSession } from './cdAlbumCatalogSession'
-import { buildCdAlbumIndex } from './cdAlbumIndex'
 import { buildCdPlaybackPlan } from './cdPlaybackQueue'
 
 type CatalogLibrary = Pick<AuralisApi['library'], 'getTracks' | 'onChanged'>
@@ -21,7 +20,7 @@ function deferred<T>() {
 }
 
 describe('CD album catalog session', () => {
-  it('reuses songs page album and track order in both CD views and sequential playback', async () => {
+  it('reuses songs page album and track order in CD browsing and sequential playback', async () => {
     const song = (id: number, patch: Partial<TrackListItem>): TrackListItem => ({
       ...track('Zeta'),
       id,
@@ -59,15 +58,6 @@ describe('CD album catalog session', () => {
     expect(albums.slice(0, 3).map((item) => item.title)).toEqual(['Zeta', 'Alpha', 'No date'])
     expect(albums[0].tracks.map((item) => item.id)).toEqual([4, 3, 1, 5])
 
-    for (const columns of [1, 4, 6]) {
-      const model = buildCdAlbumIndex(albums, columns)
-      const indexAlbums = model.rows.flatMap((row) => {
-        if (row.type === 'albums') return row.albums
-        if (row.type === 'shared') return row.blocks.flatMap((block) => block.albums)
-        return []
-      })
-      expect(indexAlbums.map((item) => item.key)).toEqual(albums.map((item) => item.key))
-    }
     const plan = buildCdPlaybackPlan(albums, albums[0].tracks[0].id, 'catalog-sequential')
     expect(plan?.queue.map((item) => item.id)).toEqual(
       songsGroups.flatMap((item) => item.tracks.map((song) => song.id)),
@@ -75,7 +65,7 @@ describe('CD album catalog session', () => {
     session.clear()
   })
 
-  it('shares one read across views and reloads only after a library change', async () => {
+  it('shares one read across concurrent loads and reloads only after a library change', async () => {
     let notify: (event: { reason: string }) => void = () => undefined
     const stop = vi.fn()
     const getTracks = vi
@@ -93,8 +83,8 @@ describe('CD album catalog session', () => {
     const onChange = vi.fn()
     session.subscribe(onChange)
 
-    const [first, otherView] = await Promise.all([session.load(), session.load()])
-    expect(first).toBe(otherView)
+    const [first, concurrent] = await Promise.all([session.load(), session.load()])
+    expect(first).toBe(concurrent)
     expect(first[0].title).toBe('First')
     expect(getTracks).toHaveBeenCalledTimes(1)
     expect((await session.load())[0].title).toBe('First')

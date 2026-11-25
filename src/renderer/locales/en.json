@@ -420,20 +420,6 @@
     "cd": {
       "tracks": "Tracks",
       "returnToBrowse": "Back to CD browse",
-      "returnToIndex": "Back to album index",
-      "focusReturnBrowse": "CD browse",
-      "focusReturnIndex": "Album index",
-      "view": {
-        "label": "Browse view",
-        "browse": "Disc browse",
-        "index": "Album index"
-      },
-      "indexPage": {
-        "title": "Album index",
-        "letters": "Letter index",
-        "missingDate": "—",
-        "openAlbum": "View album {title}"
-      },
       "composer": {
         "label": "Composer",
         "more": "{count} more composers | {count} more composer | {count} more composers",
@@ -598,6 +584,7 @@
       "retry": "Try again"
     },
     "a11y": {
+      "artistIndex": "Letter index",
       "songRow": "Track {index}: {title} - {artist}",
       "albumArtwork": "Album {album}. Press Enter for album actions."
     },

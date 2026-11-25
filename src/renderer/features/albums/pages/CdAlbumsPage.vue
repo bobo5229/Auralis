@@ -13,9 +13,7 @@ import { useCdRoomScene } from '../composables/useCdRoomScene'
 import { useCdPlaybackSession } from '../composables/useCdPlaybackSession'
 import { useCdPlaybackVibration } from '../composables/useCdPlaybackVibration'
 import { useCdInfoTransition } from '../composables/useCdInfoTransition'
-import { cdFocusBackTarget, isCdAlbumIndexSource, isSameAlbumTrack } from '../utils/cdAlbumIndex'
-import { clearCdIndexReturn } from '../utils/cdAlbumIndexReturn'
-import { useCdViewSwitchVisibility } from '../composables/useCdViewSwitchVisibility'
+import { isSameAlbumTrack } from '../utils/cdAlbumTrackMatch'
 import CdSpectrumPreview from '../components/CdSpectrumPreview.vue'
 import { albumIdentityKey } from '@shared/utils/albumIdentity'
 import { usePlayback } from '@renderer/features/playback/composables/usePlayback'
@@ -37,8 +35,6 @@ const requestedAlbumKey =
   typeof route.query.artist === 'string' && typeof route.query.title === 'string'
     ? albumIdentityKey(route.query.artist, route.query.title)
     : null
-const fromIndex = computed(() => isCdAlbumIndexSource(route.query.from))
-const fromIndexViewSwitch = route.query.entry === 'index'
 const playback = usePlayback()
 const { cdCanvasTheme, setCdCanvasTheme } = useCdCanvasTheme()
 const themeToggleLabel = computed(() =>
@@ -85,7 +81,6 @@ const scene = useCdRoomScene({
   back,
   claimStartupEntry: () => auralis.app.claimCdStartupEntry(),
   requestedAlbumKey,
-  fromIndexViewSwitch,
 })
 const {
   pageRef,
@@ -152,21 +147,14 @@ const ringAccent = computed(() => {
   return formatCdAccent(rgb, cdCanvasTheme.value === 'dark')
 })
 
-function returnToIndex(): void {
-  void router.push({ name: 'cd-album-index' })
-}
-
 function back(): void {
-  const target = cdFocusBackTarget(focused.value)
-  if (target === 'browse') {
+  if (focused.value) {
     returnToBrowse()
     return
   }
-  clearCdIndexReturn()
   void router.push({ name: 'albums' })
 }
 const infoRef = ref<HTMLElement | null>(null)
-useCdViewSwitchVisibility(computed(() => !focused.value && !starting.value))
 useCdCanvasColors(pageRef, cdCanvasTheme, () =>
   ringTrackMatches.value &&
   ringPalette.value.key === ringArtworkKey.value &&
@@ -245,10 +233,7 @@ onBeforeUnmount(() => {
   stopVibration()
   unsubscribe?.()
   const routeName = router.currentRoute.value.name
-  if (routeName !== 'cd-albums' && routeName !== 'cd-album-index') {
-    cdAlbumCatalogSession.clear()
-    clearCdIndexReturn()
-  }
+  if (routeName !== 'cd-albums') cdAlbumCatalogSession.clear()
 
   scene.dispose(routeName !== 'cd-albums')
 })
@@ -262,7 +247,7 @@ onBeforeUnmount(() => {
       'cd-page--loading': loading && !count && !failed,
       'cd-page--starting': starting,
       'cd-page--focused': focused,
-      'cd-page--entry-fade': repeatEntry && !fromIndexViewSwitch && !loading && !failed,
+      'cd-page--entry-fade': repeatEntry && !loading && !failed,
     }"
     :data-theme="cdCanvasTheme"
     :aria-label="t('albums.cd.title')"
@@ -270,21 +255,7 @@ onBeforeUnmount(() => {
     @focusout="onBrowseFocusOut"
   >
     <header class="cd-header">
-      <nav
-        v-if="focused && fromIndex"
-        class="cd-focus-nav"
-        :aria-label="t('albums.cd.returnToBrowse')"
-      >
-        <button type="button" class="cd-focus-nav-button" @click="returnToBrowse">
-          {{ t('albums.cd.focusReturnBrowse') }}
-        </button>
-        <span class="cd-focus-nav-separator" aria-hidden="true">/</span>
-        <button type="button" class="cd-focus-nav-button" @click="returnToIndex">
-          {{ t('albums.cd.focusReturnIndex') }}
-        </button>
-      </nav>
       <button
-        v-else
         v-tooltip="t(focused ? 'albums.cd.returnToBrowse' : 'albums.detail.returnToAlbums')"
         type="button"
         class="cd-back"
@@ -715,46 +686,6 @@ onBeforeUnmount(() => {
   padding: 0;
   border-color: transparent;
   -webkit-app-region: no-drag;
-}
-.cd-focus-nav {
-  grid-column: 1;
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  -webkit-app-region: no-drag;
-}
-.cd-page .cd-focus-nav-button {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--cd-text-muted);
-  font-family: var(--cd-font-text);
-  font-size: var(--cd-type-nav-size);
-  font-weight: 400;
-  line-height: var(--cd-type-nav-line-height);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.cd-page .cd-focus-nav-button:hover:not(:disabled) {
-  background: transparent;
-  box-shadow: none;
-  color: var(--cd-text);
-}
-.cd-page .cd-focus-nav-button:focus-visible {
-  outline: 2px solid var(--cd-focus-ring);
-  outline-offset: 3px;
-}
-.cd-focus-nav-separator {
-  color: var(--cd-text-muted);
-  font-family: var(--cd-font-text);
-  font-size: var(--cd-type-nav-size);
-  font-weight: 400;
-  line-height: var(--cd-type-nav-line-height);
-  user-select: none;
-  pointer-events: none;
 }
 .cd-info {
   position: absolute;

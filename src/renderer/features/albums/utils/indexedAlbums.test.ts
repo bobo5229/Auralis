@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { groupAlbums } from '@shared/utils/albumGrouping'
 import { indexedAlbums } from './indexedAlbums'
-import { buildCdAlbumIndex } from './cdAlbumIndex'
 import { buildArtistAnchors } from '@shared/utils/artistIndex'
 
 describe('index presentation of shared album identities', () => {
@@ -20,7 +19,5 @@ describe('index presentation of shared album identities', () => {
     const anchors = buildArtistAnchors(albums, (album) => album.indexArtist)
     expect(anchors.find((anchor) => anchor.letter === 'A')?.rowIndex).toBe(0)
     expect(anchors.find((anchor) => anchor.letter === 'Z')?.rowIndex).toBe(1)
-    const cd = buildCdAlbumIndex(albums, 3)
-    expect(cd.anchors.find((anchor) => anchor.letter === 'Z')?.rowIndex).not.toBeNull()
   })
 })

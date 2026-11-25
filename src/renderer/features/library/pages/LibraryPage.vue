@@ -786,7 +786,7 @@ onBeforeUnmount(() => {
         class="main-artist-index"
         :anchors="artistAnchors"
         :current="currentLetter"
-        :label="t('albums.cd.indexPage.letters')"
+        :label="t('library.a11y.artistIndex')"
         @select="jumpToArtist"
       >
         <PageParameterTrigger v-if="hasPageParameters" />

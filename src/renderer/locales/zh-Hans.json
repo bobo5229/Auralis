@@ -420,20 +420,6 @@
     "cd": {
       "tracks": "曲目",
       "returnToBrowse": "返回唱片室",
-      "returnToIndex": "返回封面检索",
-      "focusReturnBrowse": "唱片室",
-      "focusReturnIndex": "专辑检索",
-      "view": {
-        "label": "浏览方式",
-        "browse": "光盘浏览",
-        "index": "封面检索"
-      },
-      "indexPage": {
-        "title": "封面检索",
-        "letters": "字母索引",
-        "missingDate": "—",
-        "openAlbum": "查看专辑 {title}"
-      },
       "composer": {
         "label": "Composer",
         "more": "还有 {count} 位作曲家",
@@ -620,6 +606,7 @@
       "retry": "重试"
     },
     "a11y": {
+      "artistIndex": "字母索引",
       "songRow": "曲目 {index}：{title} - {artist}",
       "albumArtwork": "专辑 {album}，按 Enter 打开专辑操作菜单"
     },

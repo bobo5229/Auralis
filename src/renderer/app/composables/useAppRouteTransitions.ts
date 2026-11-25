@@ -3,14 +3,12 @@ import type { Router, RouteLocationNormalizedLoaded } from 'vue-router'
 import { createAlbumDetailEntryTransition } from '../layout/albumDetailEntryTransition'
 import { findAlbumTransitionFocusTarget } from '@renderer/features/albums/utils/albumGridTransitionPlan'
 import { albumIdentityKey } from '@shared/utils/albumIdentity'
-import { hasCdViewSwitchTransition } from '@renderer/features/albums/utils/cdViewSwitchTransition'
 
 interface AppRouteTransitionOptions {
   route: RouteLocationNormalizedLoaded
   router: Router
   mainRef: Ref<HTMLElement | null>
   beforeNavigate(): void
-  syncCdViewSwitch(): void
   getAlbumDetailColors(): Record<string, string>
   releaseAlbumDetailColors(): void
 }
@@ -20,13 +18,11 @@ export function useAppRouteTransitions({
   router,
   mainRef,
   beforeNavigate,
-  syncCdViewSwitch,
   getAlbumDetailColors,
   releaseAlbumDetailColors,
 }: AppRouteTransitionOptions) {
   /** 成功导航的来源；与目标路由在同一轮渲染前更新。 */
   const previousRouteName = ref(route.name)
-  const cdIndexSlideDirection = ref<'enter' | 'leave' | null>(null)
   /** 仅在导航成功后锁定交互，加载失败或守卫取消不产生过渡状态。 */
   const isAlbumDetailEntering = ref(false)
   const albumDetailColorReady = ref(true)
@@ -88,16 +84,6 @@ export function useAppRouteTransitions({
         : null
     }
     previousRouteName.value = from.name
-    cdIndexSlideDirection.value =
-      from.name === 'cd-albums' &&
-      to.name === 'cd-album-index' &&
-      hasCdViewSwitchTransition('browse', 'index')
-        ? 'enter'
-        : from.name === 'cd-album-index' &&
-            to.name === 'cd-albums' &&
-            hasCdViewSwitchTransition('index', 'browse')
-          ? 'leave'
-          : null
     isAlbumDetailEntering.value =
       to.name === 'album-detail' &&
       (from.name === 'albums' ||
@@ -116,9 +102,8 @@ export function useAppRouteTransitions({
   /**
    * 路由过渡规则：
    * 1. 列表与专辑详情之间以封面衔接和短淡入切换
-   * 3. CD 浏览与封面检索切换：内容短距离左右位移并交叉淡化
-   * 4. 唱片室其余进入与离开：短淡入淡出，首次展开动画由页面控制
-   * 5. 其余路由切换：不使用 CSS 过渡，立即完成
+   * 2. 唱片室进入与离开：短淡入淡出，首次展开动画由页面控制
+   * 3. 其余路由切换：不使用 CSS 过渡，立即完成
    */
   const transitionName = computed(() => {
     if (route.name === 'album-detail' && previousRouteName.value === 'albums') {
@@ -127,8 +112,6 @@ export function useAppRouteTransitions({
     if (route.name === 'albums' && previousRouteName.value === 'album-detail') {
       return 'album-detail-exit-fade'
     }
-    if (cdIndexSlideDirection.value === 'enter') return 'cd-index-slide'
-    if (cdIndexSlideDirection.value === 'leave') return 'cd-index-slide-return'
     if (route.name === 'cd-albums' || previousRouteName.value === 'cd-albums') {
       return 'cd-canvas-fade'
     }
@@ -140,7 +123,6 @@ export function useAppRouteTransitions({
   }
 
   function onTransitionEnter(): void {
-    if (cdIndexSlideDirection.value) syncCdViewSwitch()
     if (isAlbumRouteTransitioning.value) void restoreRouteFocus(albumRouteRevision)
   }
 
@@ -213,7 +195,6 @@ export function useAppRouteTransitions({
     isAlbumRouteInteractionLocked.value = false
   }
   return {
-    cdIndexSlideDirection,
     isAlbumDetailEntering,
     albumDetailColorReady,
     isAlbumRouteTransitioning,

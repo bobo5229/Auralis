@@ -8,6 +8,8 @@ const loading = ref(false)
 const failed = ref(false)
 const count = ref(1)
 const loadAlbums = vi.fn(async () => false)
+const returnToBrowse = vi.fn()
+const push = vi.fn()
 const focusSettled = ref(false)
 const playbackInfoFocused = ref(false)
 const track = { id: 1, title: 'Song A', artist: 'Artist', album: 'Album A', albumArtist: 'Artist' }
@@ -28,7 +30,7 @@ const element = () => ref(null)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),
-  useRouter: () => ({ push: vi.fn(), currentRoute: ref({ name: 'cd-albums' }) }),
+  useRouter: () => ({ push, currentRoute: ref({ name: 'cd-albums' }) }),
 }))
 vi.mock('@renderer/shared/animation/motionPreference', () => ({
   createReducedMotionQuery: () => ({ matches: false }),
@@ -67,7 +69,7 @@ vi.mock('../composables/useCdRoomScene', () => ({
     repeatEntry: ref(false),
     discSurface: ref('cd'),
     motionReduced: ref(false),
-    returnToBrowse: vi.fn(),
+    returnToBrowse,
     setDiscSurface: vi.fn(),
     onKeydown: vi.fn(),
     onBrowseFocusOut: vi.fn(),
@@ -85,7 +87,6 @@ vi.mock('../composables/useCdInfoTransition', () => ({
     setRapidBrowse: vi.fn(),
   }),
 }))
-vi.mock('../composables/useCdViewSwitchVisibility', () => ({ useCdViewSwitchVisibility: vi.fn() }))
 vi.mock('../composables/useCdCanvasColors', () => ({ useCdCanvasColors: vi.fn() }))
 vi.mock('../composables/useCdCanvasTheme', () => ({
   useCdCanvasTheme: () => ({ cdCanvasTheme: ref('light'), setCdCanvasTheme: vi.fn() }),
@@ -126,6 +127,8 @@ afterEach(() => {
   failed.value = false
   count.value = 1
   loadAlbums.mockClear()
+  returnToBrowse.mockClear()
+  push.mockClear()
   focusSettled.value = false
   playbackInfoFocused.value = false
   state.currentTrack = null
@@ -158,6 +161,25 @@ describe('CD page playback information wiring', () => {
     ;(retry.props.onClick as () => void)()
     expect(loadAlbums).toHaveBeenCalledOnce()
   })
+  it('returns from record focus to browsing, then back to the albums page', async () => {
+    focused.value = true
+    const root = new ShellTestElement('main')
+    const app = shellTestRenderer.createApp({ render: () => h(CdAlbumsPage) })
+    app.directive('tooltip', {})
+    app.mount(root)
+    unmount = () => app.unmount()
+
+    const back = root.querySelector('.cd-back')!
+    ;(back.props.onClick as () => void)()
+    expect(returnToBrowse).toHaveBeenCalledOnce()
+    expect(push).not.toHaveBeenCalled()
+
+    focused.value = false
+    await nextTick()
+    ;(root.querySelector('.cd-back')!.props.onClick as () => void)()
+    expect(push).toHaveBeenCalledExactlyOnceWith({ name: 'albums' })
+  })
+
   it('tracks playback and focused album across browsing, pause and song changes', async () => {
     const root = new ShellTestElement('main')
     const app = shellTestRenderer.createApp({ render: () => h(CdAlbumsPage) })

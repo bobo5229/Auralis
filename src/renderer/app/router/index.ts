@@ -31,12 +31,7 @@ export const router = createRouter({
       meta: { title: 'Playlist' },
     },
     { path: '/albums', name: 'albums', component: routeLoaders.albums, meta: { title: 'Albums' } },
-    {
-      path: '/albums/cd/index',
-      name: 'cd-album-index',
-      component: routeLoaders.cdAlbumIndex,
-      meta: { title: 'CD Album Index' },
-    },
+    { path: '/albums/cd/index', redirect: { name: 'albums' } },
     {
       path: '/albums/cd',
       name: 'cd-albums',

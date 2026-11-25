@@ -23,7 +23,6 @@ export const rawRouteLoaders = {
   recentAdded: () => import('@renderer/features/library/pages/RecentAddedPage.vue'),
   albums: () => import('@renderer/features/albums/pages/AlbumsPage.vue'),
   cdAlbums: () => import('@renderer/features/albums/pages/CdAlbumsPage.vue'),
-  cdAlbumIndex: () => import('@renderer/features/albums/pages/CdAlbumIndexPage.vue'),
   albumDetail: () => import('@renderer/features/albums/pages/AlbumDetailPage.vue'),
   archive: () => import('@renderer/features/archive/pages/ArchivePage.vue'),
   archiveAnnualSummary: () =>
@@ -61,7 +60,6 @@ export function createRouteLoaderRegistry(
     recentAdded: () => getOrLoad('recentAdded', loaders.recentAdded),
     albums: () => getOrLoad('albums', loaders.albums),
     cdAlbums: () => getOrLoad('cdAlbums', loaders.cdAlbums),
-    cdAlbumIndex: () => getOrLoad('cdAlbumIndex', loaders.cdAlbumIndex),
     albumDetail: () => getOrLoad('albumDetail', loaders.albumDetail),
     archive: () => getOrLoad('archive', loaders.archive),
     archiveAnnualSummary: () => getOrLoad('archiveAnnualSummary', loaders.archiveAnnualSummary),
