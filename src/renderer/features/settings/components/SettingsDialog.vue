@@ -198,18 +198,6 @@ onBeforeUnmount(() => {
   background: var(--auralis-selection-hover-bg);
 }
 
-.settings-dialog-nav button.is-active::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 3px;
-  top: 50%;
-  width: 3px;
-  height: 16px;
-  transform: translateY(-50%);
-  border-radius: 2px;
-  background: var(--auralis-selection-indicator);
-}
-
 .settings-dialog-nav button:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: -2px;

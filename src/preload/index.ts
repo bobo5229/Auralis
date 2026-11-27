@@ -118,9 +118,6 @@ export const auralisApi: AuralisApi = {
     getByTrackId: (trackId) => invoke(ipcChannels.lyrics.getByTrackId, { trackId }),
   },
   playback: {
-    getListeningEpoch: () => invoke(ipcChannels.playback.getListeningEpoch),
-    recordListeningProgress: (payload) =>
-      invoke(ipcChannels.playback.recordListeningProgress, payload),
     subscribeSpectrum: (request) => invoke(ipcChannels.playback.spectrumSubscribe, request),
     onSpectrumFrame: (callback) => on(ipcChannels.playback.spectrumFrame, callback),
     nativeAvailability: () => invoke(ipcChannels.playback.nativeAvailability),
@@ -145,9 +142,6 @@ export const auralisApi: AuralisApi = {
     onCommand: (callback) => on(ipcChannels.systemMedia.command, callback),
   },
   archive: {
-    getBadgeAchievements: () => invoke(ipcChannels.archive.getBadgeAchievements),
-    onBadgeAchievementsChanged: (callback) =>
-      on(ipcChannels.archive.badgeAchievementsChanged, callback),
     getAnnualPlayCounts: (year) => invoke(ipcChannels.archive.getAnnualPlayCounts, { year }),
     getAnnualSummary: (year) => invoke(ipcChannels.archive.getAnnualSummary, { year }),
     getDayTopTracks: (date) => invoke(ipcChannels.archive.getDayTopTracks, { date }),

@@ -646,68 +646,6 @@
     "annualSummary": "Year in review",
     "annualSummaryPageTitle": "{year} · Year in review",
     "backToYear": "Back to {year}",
-    "milestones": {
-      "categories": "Badge categories",
-      "collectionCase": "Aluminum badge collection case",
-      "browse": "Badge display, scroll horizontally",
-      "browseAll": "All badges, grouped by type, scroll vertically",
-      "browsePrevious": "Scroll back",
-      "browseNext": "Scroll forward",
-      "inspectBadge": "Inspect {name}, {status}",
-      "returnBadge": "Return to case",
-      "previousBadge": "Inspect previous badge",
-      "nextBadge": "Inspect next badge",
-      "inspectError": "Inspection is unavailable. Try again; static badges remain available.",
-      "previewError": "Badge images could not load. Switch categories or reopen the case to retry.",
-      "caseError": "Case materials could not load. Reopen the case to retry.",
-      "title": "Listening mementos",
-      "viewAll": "View all",
-      "preview": "Badge catalog preview",
-      "previewFor": "{name}, rotatable badge preview",
-      "instructions": "Move the pointer to explore reflections. Arrow keys adjust the view; Home resets it. PageUp / PageDown switch badges.",
-      "staticPreview": "Static badge preview",
-      "achievementsError": "Achievements could not load. Reopen the case to retry.",
-      "earned": "Achieved",
-      "notEarned": "Not achieved",
-      "noEligibleAlbum": "No eligible local album yet",
-      "progress": {
-        "hours": "{count} / {total} hours heard",
-        "days": "{count} / {total} listening days",
-        "tracks": "Album progress: {count} / {total} tracks"
-      },
-      "conditions": {
-        "hours": "Listen for {count} hours in total | Listen for {count} hour in total | Listen for {count} hours in total",
-        "days": "Listen for at least one hour on each of {count} days | Listen for at least one hour on {count} day | Listen for at least one hour on each of {count} days",
-        "albums1": "Hear 90% of every track in a local album",
-        "albumsLive": "Hear 90% of every track in an album where every genre contains Live"
-      },
-      "catalogNote": "Badges reflect listening history. Legacy estimated time counts toward hours and listening days; album coverage starts with interval recording.",
-      "hoursLabel": "{count} hours | {count} hour | {count} hours",
-      "daysLabel": "{count} days | {count} day | {count} days",
-      "groups": {
-        "all": "All",
-        "hours": "Time with music",
-        "days": "Days together",
-        "albums": "Album memories"
-      },
-      "names": {
-        "hours10": "First Notes",
-        "hours100": "Taking Shape",
-        "hours500": "Resonance",
-        "hours1000": "Endless Listening",
-        "days7": "First Seven Days",
-        "days30": "Thirty Days of Echoes",
-        "days100": "A Hundred Days",
-        "days365": "Three Hundred Sixty-Five Days",
-        "days520": "The 520 Promise",
-        "albums1": "A Complete Album",
-        "albumsLive": "Live Echoes"
-      },
-      "labels": {
-        "albums1": "Complete album",
-        "albumsLive": "Live album"
-      }
-    },
     "summary": {
       "eyebrow": "Listening archive · A year remembered",
       "headline": "A year in music",

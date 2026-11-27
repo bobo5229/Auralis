@@ -73,10 +73,7 @@
 
 ### archive：音乐归档
 
-- [聆听纪念成就判定与生命周期](topics/archive/TECHDOC-badge-achievements.md) — 按有效播放、日历日和完整专辑进度派生成就，不持久化点亮状态。
-- [珐琅徽章浅肌理复用方案](topics/archive/TECHDOC-enamel-badge-surface-texture.md) — 同色微浮雕、参数模板、确定性几何生成、旧徽章适配与新徽章制作。
 
-- [珐琅徽章 GLSL 美化工作流](topics/archive/WORKFLOW-enamel-badge-glsl.md) — 全部 11 枚徽章的通用配置、材质生成、共享渲染、预览导出与验证；命令见[工具说明](../scripts/badges/README.md)。
 - [设计参考：复古未来主义](topics/archive/REFERENCE-retrofuturism-design.md) — 用户提供的原文参考，按需采用，不作为项目强制规范。界面与材质原型见[原型目录](../demo/README.md)。
 
 ### artwork：封面
@@ -372,7 +369,6 @@
 
 ## 演示
 
-- [珐琅徽章 GLSL 反光替换样板](../demo/archive/enamel-milestone/glsl/README.md) — 100 小时徽章的原版／动态材质对照、材质生成和隔离验证。
 - [唱片材质原型](../demo/albums/disc-material/README.md) — 独立材质实验及其运行说明。
 
 - [原型目录与分类](../demo/README.md)

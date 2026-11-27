@@ -62,9 +62,6 @@ vi.mock('@main/features/metadata/tagWriteRecovery', () => ({
 vi.mock('@main/features/libraryCatalog/libraryCatalogWorkerHost', () => ({
   LibraryCatalogWorkerHost: fixture.construct('LibraryCatalogWorkerHost'),
 }))
-vi.mock('@main/repositories/badgeAchievementRepository', () => ({
-  BadgeAchievementRepository: fixture.construct('BadgeAchievementRepository'),
-}))
 vi.mock('@main/features/artwork/artworkCacheGarbageCollector', () => ({
   ArtworkCacheGarbageCollector: fixture.construct('ArtworkCacheGarbageCollector'),
 }))

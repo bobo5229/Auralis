@@ -107,10 +107,6 @@ export interface AuralisApi {
     ) => Result<'lyrics:get-by-track-id'>
   }
   playback: {
-    getListeningEpoch: () => Result<'playback:get-listening-epoch'>
-    recordListeningProgress: (
-      payload: Req<'playback:record-listening-progress'>,
-    ) => Result<'playback:record-listening-progress'>
     subscribeSpectrum: (
       request: Req<'playback:spectrum-subscribe'>,
     ) => Result<'playback:spectrum-subscribe'>
@@ -150,8 +146,6 @@ export interface AuralisApi {
     onCommand: (callback: (command: IpcEventPayload<'system-media:command'>) => void) => () => void
   }
   archive: {
-    getBadgeAchievements: () => Result<'archive:get-badge-achievements'>
-    onBadgeAchievementsChanged: (callback: () => void) => () => void
     getAnnualSummary: (
       year: Req<'archive:get-annual-summary'>['year'],
     ) => Result<'archive:get-annual-summary'>

@@ -16,9 +16,13 @@ const { t, locale } = useI18n()
 const sectionId = useId()
 const dateNumber = computed(() => props.date?.slice(5).replace('-', '.') ?? '')
 const dateDirection = ref(1)
-watch(() => props.date, (date, previous) => {
-  if (date && previous && date !== previous) dateDirection.value = date > previous ? 1 : -1
-}, { flush: 'sync' })
+watch(
+  () => props.date,
+  (date, previous) => {
+    if (date && previous && date !== previous) dateDirection.value = date > previous ? 1 : -1
+  },
+  { flush: 'sync' },
+)
 const weekday = computed(() =>
   props.date
     ? new Intl.DateTimeFormat(locale.value, {
@@ -41,21 +45,27 @@ const dateLabel = computed(() => {
 
 <template>
   <section class="archive-day-albums" :aria-label="dateLabel || t('archive.title')">
-    <header class="archive-day-albums-header">
-      <div v-if="date" class="archive-day-date-block" aria-live="polite">
-        <time :datetime="date" :aria-label="dateLabel" class="archive-day-date-number"><span aria-hidden="true"><template v-for="(character, index) in dateNumber" :key="index"><span v-if="character === '.'">.</span><ArchiveDateDigit v-else :digit="character" :direction="dateDirection" /></template></span></time>
-        <div class="archive-day-date-context auralis-type-caption">
-          <span>{{ weekday }}</span
-          ><span>{{ date.slice(0, 4) }}</span>
-        </div>
-      </div>
-    </header>
-
     <div class="archive-day-content">
       <section class="archive-day-albums-panel" :aria-labelledby="sectionId + '-albums'">
-        <h3 :id="sectionId + '-albums'" class="archive-day-section-title auralis-type-control">
-          {{ t('archive.dayAlbumsTitle') }}
-        </h3>
+        <header class="archive-day-albums-header">
+          <h3 :id="sectionId + '-albums'" class="archive-day-section-title auralis-type-caption">
+            {{ t('archive.dayAlbumsTitle') }}
+          </h3>
+          <div v-if="date" class="archive-day-date-block" aria-live="polite">
+            <time :datetime="date" :aria-label="dateLabel" class="archive-day-date-number"
+              ><span aria-hidden="true"
+                ><template v-for="(character, index) in dateNumber" :key="index"
+                  ><span v-if="character === '.'">.</span
+                  ><ArchiveDateDigit
+                    v-else
+                    :digit="character"
+                    :direction="dateDirection" /></template></span
+            ></time>
+            <span class="archive-day-date-context auralis-type-caption"
+              >{{ date.slice(0, 4) }} / {{ weekday }}</span
+            >
+          </div>
+        </header>
         <div class="archive-day-album-stage" :aria-busy="loading">
           <p v-if="!date" class="archive-day-albums-empty auralis-type-caption">
             {{ t('archive.dayAlbumsNoDate') }}
@@ -97,41 +107,39 @@ const dateLabel = computed(() => {
 
 .archive-day-albums-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 24px;
-  flex-wrap: wrap;
-  min-height: 48px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   margin-bottom: 24px;
   padding-inline: 2px;
+  font-family:
+    Inter, 'SF Pro Display', 'Helvetica Neue', Arial, 'PingFang SC', 'Noto Sans CJK SC',
+    'Microsoft YaHei', sans-serif;
 }
 
 .archive-day-section-title {
   margin: 0;
-  color: var(--auralis-text);
-  font-weight: 600;
+  color: var(--auralis-text-faint);
+  font-weight: 400;
+  letter-spacing: 0.06em;
 }
 
 .archive-day-date-block {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 16px;
+  flex-wrap: wrap;
 }
 .archive-day-date-number {
   /* The date is this section's display anchor, using the shared hero scale. */
   font-size: var(--auralis-type-hero-title-size);
   line-height: var(--auralis-type-hero-title-line-height);
   font-weight: 500;
-  letter-spacing: -0.04em;
-  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  font-variant-numeric: proportional-nums;
+  color: var(--auralis-text);
 }
 .archive-day-date-context {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  color: var(--auralis-text-muted);
-}
-.archive-day-date-context > span:last-child {
   color: var(--auralis-text-faint);
 }
 .archive-day-content {

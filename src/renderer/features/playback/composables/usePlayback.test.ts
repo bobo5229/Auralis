@@ -252,8 +252,6 @@ function createApi(): AuralisApi {
       getByTrackId: vi.fn(),
     },
     playback: {
-      getListeningEpoch: vi.fn(async () => 0),
-      recordListeningProgress: vi.fn(async () => ({ ok: true, epoch: 0 })),
       subscribeSpectrum: vi.fn(async () => ({ accepted: true })),
       onSpectrumFrame: vi.fn(() => () => undefined),
       nativeAvailability: vi.fn(async () => ({ available: false })),
@@ -273,16 +271,6 @@ function createApi(): AuralisApi {
       onCommand: vi.fn(),
     },
     archive: {
-      onBadgeAchievementsChanged: vi.fn(() => () => undefined),
-      getBadgeAchievements: vi.fn(async () => ({
-        epoch: 0,
-        listeningSeconds: 0,
-        listeningDays: 0,
-        completeAlbums: 0,
-        completeLiveAlbums: 0,
-        albumProgress: { completedTracks: 0, totalTracks: 0 },
-        liveAlbumProgress: { completedTracks: 0, totalTracks: 0 },
-      })),
       getAnnualPlayCounts: vi.fn(async () => []),
       getAnnualSummary: vi.fn(async () => {
         throw new Error('Annual summary is unused in playback tests')
@@ -414,8 +402,6 @@ describe('usePlayback foreground request state', () => {
     const second = usePlayback()
 
     expect(second).toBe(first)
-    expect(api.playback.getListeningEpoch).toHaveBeenCalledOnce()
-    expect(api.archive.getBadgeAchievements).not.toHaveBeenCalled()
   })
 
   it('counts buffered HTML playback through a fetch stall and excludes the actual waiting interval', async () => {
@@ -435,25 +421,17 @@ describe('usePlayback foreground request state', () => {
         audio.currentTime = second
         await vi.advanceTimersByTimeAsync(1000)
       }
-      const samples = () =>
-        vi
-          .mocked(api.playback.recordListeningProgress)
-          .mock.calls.flatMap(([batch]) => batch.samples)
-      const secondsRecorded = () => samples().reduce((sum, sample) => sum + sample.playedSeconds, 0)
-      expect(secondsRecorded()).toBe(5)
       expect(api.playback.recordEffectivePlay).not.toHaveBeenCalled()
 
       audio.readyState = HTMLMediaElement.HAVE_CURRENT_DATA
       audio.dispatch('waiting')
       await vi.advanceTimersByTimeAsync(4000)
-      expect(secondsRecorded()).toBe(5)
       expect(api.playback.recordEffectivePlay).not.toHaveBeenCalled()
       audio.readyState = 4
       audio.dispatch('playing')
       audio.currentTime = 6
       await vi.advanceTimersByTimeAsync(1000)
       playback.pause()
-      expect(secondsRecorded()).toBe(6)
       expect(api.playback.recordEffectivePlay).toHaveBeenCalledOnce()
     } finally {
       windowHarness.dispatch('pagehide')

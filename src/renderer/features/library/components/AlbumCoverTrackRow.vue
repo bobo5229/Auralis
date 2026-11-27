@@ -84,7 +84,7 @@ function onKeyDown(event: KeyboardEvent): void {
     @keydown="onKeyDown"
     @focus="emit('focus', track.id)"
   >
-    <span class="auralis-selection-marker" aria-hidden="true"></span>
+    <span class="auralis-track-focus-marker" aria-hidden="true"></span>
     <span class="cover-track-index block w-full">
       <span
         class="cover-track-number block w-full text-center text-xs text-[var(--auralis-text-muted)] tabular-nums select-none"

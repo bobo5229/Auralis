@@ -646,68 +646,6 @@
     "annualSummary": "年度总结",
     "annualSummaryPageTitle": "{year} · 年度总结",
     "backToYear": "返回 {year} 年",
-    "milestones": {
-      "categories": "徽章分类",
-      "collectionCase": "铝制徽章收藏盒",
-      "browse": "徽章陈列，可横向滚动",
-      "browseAll": "全部徽章，按类型分组，可纵向滚动",
-      "browsePrevious": "向前浏览",
-      "browseNext": "向后浏览",
-      "inspectBadge": "检视{name}，{status}",
-      "returnBadge": "放回盒中",
-      "previousBadge": "检视上一枚徽章",
-      "nextBadge": "检视下一枚徽章",
-      "inspectError": "暂时无法打开检视，请重试。徽章仍可静态查看。",
-      "previewError": "徽章图片加载失败，请切换分类或重新打开纪念盒重试。",
-      "caseError": "纪念盒材质加载失败，请重新打开重试。",
-      "title": "聆听纪念",
-      "viewAll": "查看全部",
-      "preview": "徽章图鉴预览",
-      "previewFor": "{name}，可旋转的徽章预览",
-      "instructions": "移动鼠标欣赏反光；方向键调整，Home 复位，PageUp / PageDown 切换徽章。",
-      "staticPreview": "静态徽章预览",
-      "achievementsError": "暂时无法读取成就，请重新打开纪念盒重试。",
-      "earned": "已达成",
-      "notEarned": "未达成",
-      "noEligibleAlbum": "还没有符合条件的本地专辑",
-      "progress": {
-        "hours": "已聆听 {count} / {total} 小时",
-        "days": "已积累 {count} / {total} 个聆听日",
-        "tracks": "专辑进度 {count} / {total} 首"
-      },
-      "conditions": {
-        "hours": "累计聆听 {count} 小时",
-        "days": "累计 {count} 个聆听日，每天至少 1 小时",
-        "albums1": "一张本地专辑的全部曲目均已听满 90%",
-        "albumsLive": "一张流派均含 Live 的专辑，全部曲目已听满 90%"
-      },
-      "catalogNote": "徽章根据聆听记录点亮。历史折算时长计入小时和聆听日；专辑完成度从启用片段记录后累计。",
-      "hoursLabel": "{count} 小时",
-      "daysLabel": "{count} 天",
-      "groups": {
-        "all": "全部",
-        "hours": "聆听时光",
-        "days": "相伴日子",
-        "albums": "专辑记忆"
-      },
-      "names": {
-        "hours10": "初响",
-        "hours100": "成章",
-        "hours500": "共鸣",
-        "hours1000": "长听不倦",
-        "days7": "七日初遇",
-        "days30": "三十日回响",
-        "days100": "百日留声",
-        "days365": "三百六十五日",
-        "days520": "五二零之约",
-        "albums1": "整张聆听",
-        "albumsLive": "现场回声"
-      },
-      "labels": {
-        "albums1": "完整专辑",
-        "albumsLive": "现场专辑"
-      }
-    },
     "summary": {
       "eyebrow": "聆听档案 · 年度记忆",
       "headline": "这一年，与音乐一起",

@@ -26,7 +26,6 @@ import {
   registerMetadataIpcHandlers,
   type MetadataIpcDependencies,
 } from './registerMetadataIpcHandlers'
-import { registerBadgeAchievementIpcHandlers } from './registerBadgeAchievementIpcHandlers'
 import type { IpcHandlerRegistrar } from './validatedIpcRegistrar'
 
 interface MainIpcDependencies {
@@ -36,8 +35,6 @@ interface MainIpcDependencies {
   playlists: PlaylistIpcDependencies
   playbackArchive: PlaybackArchiveIpcDependencies
   metadata: MetadataIpcDependencies
-  badgeAchievements: Parameters<typeof registerBadgeAchievementIpcHandlers>[1]
-  onBadgeAchievementsChanged(): void
 }
 
 export function registerIpcHandlers(
@@ -142,11 +139,6 @@ export function registerIpcHandlers(
 
   registerLibraryIpcHandlers(electronIpcRegistrar, dependencies.library)
   registerPlaylistIpcHandlers(writeIpcRegistrar, dependencies.playlists)
-  registerBadgeAchievementIpcHandlers(
-    writeIpcRegistrar,
-    dependencies.badgeAchievements,
-    dependencies.onBadgeAchievementsChanged,
-  )
   registerPlaybackArchiveIpcHandlers(writeIpcRegistrar, dependencies.playbackArchive)
   registerMetadataIpcHandlers(writeIpcRegistrar, dependencies.metadata)
 }

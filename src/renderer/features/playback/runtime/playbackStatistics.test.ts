@@ -15,9 +15,7 @@ afterEach(() => {
 
 function setup(
   kind: 'html-audio' | 'gapless' | 'mpv' = 'html-audio',
-  overrides: Partial<
-    Pick<PlaybackDependencies, 'getListeningEpoch' | 'recordListeningProgress' | 'getRandomTrack'>
-  > = {},
+  overrides: Partial<Pick<PlaybackDependencies, 'getRandomTrack'>> = {},
 ) {
   const tracks: PlaybackTrack[] = [10, 100].map((durationSeconds, index) => ({
     id: index + 1,
@@ -139,15 +137,10 @@ function setup(
 
 describe('playback statistics across controller and tracker', () => {
   it('continues playing and recording the current song after a shuffle lookup fails', async () => {
-    const recordListeningProgress = vi.fn<
-      NonNullable<PlaybackDependencies['recordListeningProgress']>
-    >(async () => ({ ok: true, epoch: 1 }))
     const { api, tracks, runtime, record, setPosition } = setup('html-audio', {
       getRandomTrack: async () => {
         throw new Error('Catalog lookup failed')
       },
-      getListeningEpoch: async () => 1,
-      recordListeningProgress,
     })
     api.setEffectivePlayThresholdPercent(10)
     await api.playTrackFromQueue(tracks, 1, { playbackMode: 'shuffle' })
@@ -162,42 +155,8 @@ describe('playback statistics across controller and tracker', () => {
     api.pause()
     expect(record).toHaveBeenCalledOnce()
     expect(record.mock.calls[0][0].trackId).toBe(1)
-    expect(recordListeningProgress).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trackId: 1,
-        samples: [expect.objectContaining({ startSeconds: 0, endSeconds: 1 })],
-      }),
-    )
   })
 
-  it('waits for both statistics trackers before reporting a failed exit and accepts a retry', async () => {
-    let releaseEpoch!: (epoch: number) => void
-    const epoch = new Promise<number>((resolve) => {
-      releaseEpoch = resolve
-    })
-    const { api, tracks, record, prepareShutdown } = setup('html-audio', {
-      getListeningEpoch: () => epoch,
-      recordListeningProgress: async () => ({ ok: true, epoch: 0 }),
-    })
-    record.mockRejectedValue(new Error('database busy'))
-    await api.playTrackFromQueue([tracks[0]], 1)
-    await vi.advanceTimersByTimeAsync(6000)
-    expect(record).toHaveBeenCalledTimes(1)
-    const failed = vi.fn()
-    const closing = prepareShutdown().catch(failed)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(record).toHaveBeenCalledTimes(2)
-    expect(failed).not.toHaveBeenCalled()
-    releaseEpoch(0)
-    await closing
-    expect(failed).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Unable to save final effective play counts' }),
-    )
-    record.mockResolvedValue({ ok: true })
-    await prepareShutdown()
-    expect(record).toHaveBeenCalledTimes(3)
-    expect(new Set(record.mock.calls.map(([payload]) => payload.sessionId)).size).toBe(1)
-  })
   it('resumes counting after a failed exit, retaining the original record for retry', async () => {
     const { api, tracks, record, prepareShutdown } = setup()
     record.mockRejectedValue(new Error('busy'))
@@ -213,126 +172,80 @@ describe('playback statistics across controller and tracker', () => {
     expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 1, 1, 2])
   })
 
-  it('retains partial effective play when only the listening progress drain times out', async () => {
-    const { api, tracks, record, prepareShutdown } = setup('html-audio', {
-      getListeningEpoch: () => new Promise(() => {}),
-      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
-    })
+  it('retains partial effective play after an earlier write blocks shutdown', async () => {
+    const { api, tracks, record, prepareShutdown } = setup()
+    let releaseWrite!: (result: { ok: boolean }) => void
+    record.mockImplementationOnce(() => new Promise((resolve) => (releaseWrite = resolve)))
     await api.playTrackFromQueue(tracks, 1)
-    await vi.advanceTimersByTimeAsync(3000)
-    const failed = expect(prepareShutdown()).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(6000)
+    await api.playTrackFromQueue(tracks, 2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    const failed = expect(prepareShutdown()).rejects.toThrow('Effective play shutdown timed out')
     await vi.advanceTimersByTimeAsync(2000)
     await failed
-    await vi.advanceTimersByTimeAsync(3000)
-    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ trackId: 1 }))
+
+    releaseWrite({ ok: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 2])
   })
 
   it.each(['seek', 'buffer'] as const)('preserves %s across a failed exit', async (action) => {
-    const { api, tracks, record, prepareShutdown, ended, setBuffering } = setup('html-audio', {
-      getListeningEpoch: () => new Promise(() => {}),
-      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
-    })
-    if (action === 'seek') api.setEffectivePlayThresholdPercent(100)
+    const { api, tracks, record, prepareShutdown, ended, setBuffering } = setup()
+    let releaseWrite!: (result: { ok: boolean }) => void
+    record.mockImplementationOnce(() => new Promise((resolve) => (releaseWrite = resolve)))
     await api.playTrackFromQueue(tracks, 1)
+    await vi.advanceTimersByTimeAsync(6000)
+    if (action === 'seek') api.setEffectivePlayThresholdPercent(100)
+    await api.playTrackFromQueue(tracks, 2)
     if (action === 'buffer') setBuffering(true)
-    const failed = expect(prepareShutdown()).rejects.toThrow('timed out')
-    if (action === 'seek') api.seekTo(9)
+    const failed = expect(prepareShutdown()).rejects.toThrow('Effective play shutdown timed out')
+    if (action === 'seek') api.seekTo(99)
     await vi.advanceTimersByTimeAsync(2000)
     await failed
+    releaseWrite({ ok: true })
     if (action === 'seek') {
       ended()
+      expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1])
     } else {
-      await vi.advanceTimersByTimeAsync(6000)
-      expect(record).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1])
       setBuffering(false)
-      await vi.advanceTimersByTimeAsync(6000)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 2])
     }
-    expect(record).toHaveBeenCalledTimes(action === 'seek' ? 0 : 1)
   })
 
-  it.each(['counts', 'progress'] as const)(
-    'keeps recording listening intervals for the next song after %s writes fail during exit',
-    async (failure) => {
-      const progress = vi.fn<NonNullable<PlaybackDependencies['recordListeningProgress']>>(
-        async () => ({ ok: true, epoch: 1 }),
-      )
-      const { api, tracks, record, prepareShutdown, setPosition } = setup('html-audio', {
-        getListeningEpoch: async () => 1,
-        recordListeningProgress: progress,
-      })
-      const failedWrite = failure === 'counts' ? record : progress
-      failedWrite.mockRejectedValue(new Error('busy'))
+  it.each([false, true])(
+    'drains a natural completion during shutdown with final write stalled: %s',
+    async (stallFinalWrite) => {
+      const { api, tracks, record, prepareShutdown, ended } = setup()
+      let releaseWrite!: (result: { ok: boolean }) => void
+      record.mockImplementationOnce(() => new Promise((resolve) => (releaseWrite = resolve)))
+      if (stallFinalWrite) record.mockImplementationOnce(() => new Promise(() => {}))
       await api.playTrackFromQueue(tracks, 1)
-      for (let second = 1; second <= 6; second++) {
-        setPosition(second)
-        await vi.advanceTimersByTimeAsync(1000)
-      }
-      await expect(prepareShutdown()).rejects.toThrow()
-      record.mockResolvedValue({ ok: true })
-      progress.mockResolvedValue({ ok: true, epoch: 1 })
+      await vi.advanceTimersByTimeAsync(6000)
+      api.setEffectivePlayThresholdPercent(100)
       await api.playTrackFromQueue(tracks, 2)
-      setPosition(1)
-      await vi.advanceTimersByTimeAsync(1000)
-      api.pause()
-      await prepareShutdown()
-      expect(progress).toHaveBeenCalledWith(
-        expect.objectContaining({
-          trackId: 2,
-          samples: [expect.objectContaining({ startSeconds: 0, endSeconds: 1, playedSeconds: 1 })],
-        }),
-      )
+      await vi.advanceTimersByTimeAsync(99_000)
+      const closing = prepareShutdown()
+      const outcome = stallFinalWrite
+        ? expect(closing).rejects.toThrow('Effective play shutdown timed out')
+        : expect(closing).resolves.toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1500)
+      ended()
+      releaseWrite({ ok: true })
+      await vi.advanceTimersByTimeAsync(500)
+      await outcome
+      expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 2])
     },
   )
 
-  it('waits for a natural completion that arrives while the other tracker is draining', async () => {
-    let releaseEpoch!: (epoch: number) => void
-    const epoch = new Promise<number>((resolve) => {
-      releaseEpoch = resolve
-    })
-    const { api, tracks, record, prepareShutdown, ended } = setup('html-audio', {
-      getListeningEpoch: () => epoch,
-      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
-    })
-    api.setEffectivePlayThresholdPercent(100)
-    await api.playTrackFromQueue([tracks[0]], 1)
-    await vi.advanceTimersByTimeAsync(9_000)
-    const closing = prepareShutdown()
-    await vi.advanceTimersByTimeAsync(0)
-    ended()
-    releaseEpoch(1)
-    await closing
-    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ trackId: 1 }))
-  })
-
-  it('keeps the original exit deadline when a natural completion needs a final write', async () => {
-    let releaseEpoch!: (epoch: number) => void
-    const epoch = new Promise<number>((resolve) => {
-      releaseEpoch = resolve
-    })
-    const { api, tracks, record, prepareShutdown, ended } = setup('html-audio', {
-      getListeningEpoch: () => epoch,
-      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
-    })
-    api.setEffectivePlayThresholdPercent(100)
-    record.mockReturnValue(new Promise(() => {}))
-    await api.playTrackFromQueue([tracks[0]], 1)
-    await vi.advanceTimersByTimeAsync(9000)
-    const rejected = vi.fn()
-    void prepareShutdown().catch(rejected)
-    await vi.advanceTimersByTimeAsync(1500)
-    ended()
-    releaseEpoch(1)
-    await vi.advanceTimersByTimeAsync(500)
-    expect(rejected).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Effective play shutdown timed out' }),
-    )
-  })
-
   it('retains the requested native track while its first snapshot is pending on exit failure', async () => {
-    const { api, tracks, record, runtime, prepareShutdown } = setup('mpv', {
-      getListeningEpoch: () => new Promise(() => {}),
-      recordListeningProgress: async () => ({ ok: true, epoch: 1 }),
-    })
+    const { api, tracks, record, runtime, prepareShutdown } = setup('mpv')
+    let releaseWrite!: (result: { ok: boolean }) => void
+    record.mockImplementationOnce(() => new Promise((resolve) => (releaseWrite = resolve)))
+    await api.playTrackFromQueue(tracks, 1)
+    await vi.advanceTimersByTimeAsync(6000)
     const start = runtime.start.getMockImplementation()!
     let acknowledge!: () => void
     const ack = new Promise<void>((resolve) => {
@@ -344,15 +257,15 @@ describe('playback statistics across controller and tracker', () => {
     })
     const loading = api.playTrackFromQueue(tracks, 2)
     await vi.advanceTimersByTimeAsync(0)
-    expect(runtime.start).toHaveBeenCalled()
     expect(runtime.getSnapshot().trackId).toBeNull()
-    const failed = expect(prepareShutdown()).rejects.toThrow('timed out')
+    const failed = expect(prepareShutdown()).rejects.toThrow('Effective play shutdown timed out')
     await vi.advanceTimersByTimeAsync(2000)
     await failed
+    releaseWrite({ ok: true })
     acknowledge()
     await loading
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ trackId: 2 }))
+    expect(record.mock.calls.map(([payload]) => payload.trackId)).toEqual([1, 2])
   })
 
   it('counts only the audible intervals when paused and resumed between timer ticks', async () => {
@@ -414,14 +327,8 @@ describe('playback statistics across controller and tracker', () => {
     },
   )
 
-  it('keeps both statistics sessions alive when a native boundary is delivered twice', async () => {
-    const recordListeningProgress = vi.fn<
-      NonNullable<PlaybackDependencies['recordListeningProgress']>
-    >(async () => ({ ok: true, epoch: 1 }))
-    const { api, tracks, record, runtime, boundary, setPosition, ended } = setup('mpv', {
-      getListeningEpoch: async () => 1,
-      recordListeningProgress,
-    })
+  it('keeps effective play counting when a native boundary is delivered twice', async () => {
+    const { api, tracks, record, runtime, boundary, setPosition, ended } = setup('mpv')
     api.setEffectivePlayThresholdPercent(100)
     await api.playTrackFromQueue(tracks, 1, { playbackMode: 'sequential' })
     await vi.advanceTimersByTimeAsync(0)
@@ -435,12 +342,6 @@ describe('playback statistics across controller and tracker', () => {
     setPosition(1)
     await vi.advanceTimersByTimeAsync(1_000)
     api.pause()
-    expect(recordListeningProgress).toHaveBeenCalledWith(
-      expect.objectContaining({
-        trackId: 2,
-        samples: [expect.objectContaining({ startSeconds: 0, endSeconds: 1 })],
-      }),
-    )
     await api.play()
     expect(runtime.resume).toHaveBeenCalledOnce()
     expect(runtime.start).toHaveBeenCalledOnce()

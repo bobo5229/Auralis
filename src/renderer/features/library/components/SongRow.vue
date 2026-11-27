@@ -113,7 +113,7 @@ function onKeyDown(event: KeyboardEvent): void {
     @keydown="onKeyDown"
     @focus="emit('focus', track.id)"
   >
-    <span class="auralis-selection-marker" aria-hidden="true"></span>
+    <span class="auralis-track-focus-marker" aria-hidden="true"></span>
     <div v-if="visibleColumns.includes('artwork')" class="song-cover overflow-hidden">
       <img
         v-if="artworkUrl && !imgError"

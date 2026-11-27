@@ -12,9 +12,7 @@ function createService() {
     getDayTopAlbums: vi.fn(() => []),
   }
   return {
-    service: new PlayStatsService(playStatsRepo as unknown as PlayStatsRepository, () =>
-      playStatsRepo.resetAll(),
-    ),
+    service: new PlayStatsService(playStatsRepo as unknown as PlayStatsRepository),
     playStatsRepo,
   }
 }

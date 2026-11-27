@@ -1,4 +1,3 @@
-import { ListeningProgressTracker } from '../core/listeningProgressTracker'
 import { reactive, readonly, ref, type DeepReadonly, type Ref } from 'vue'
 import type { PlaybackMode, PlaybackState, PlaybackTrack } from '../types'
 import type {
@@ -6,10 +5,7 @@ import type {
   PlaybackAudioRuntime,
   PlaybackSource,
 } from '../audio/playbackAudioRuntime'
-import {
-  EffectivePlayTracker,
-  PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS,
-} from '../core/effectivePlayTracker'
+import { EffectivePlayTracker } from '../core/effectivePlayTracker'
 import { PlaybackNavigationSession } from '../core/playbackNavigationSession'
 import { createMissingTrackFilter } from '../core/playbackQueueState'
 import { getAlbumIdentity } from '../core/playbackAlbumIdentity'
@@ -167,7 +163,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   function setPlaybackError(err: unknown): void {
     seekRequests.invalidate()
     effectivePlayTracker.setPlaying(false)
-    listeningProgress?.setPlaying(false)
     state.isPlaying = false
     state.error = err instanceof Error ? err.message : String(err)
   }
@@ -186,7 +181,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       const recoveredFromBuffering = audioBuffering && isPlaying
       state.isPlaying = isPlaying && !pausedByUser
       effectivePlayTracker.setPlaying(state.isPlaying)
-      listeningProgress?.setPlaying(state.isPlaying)
       if (recoveredFromBuffering && state.currentTrackId !== null) {
         void gaplessSession.refresh(state.currentTrackId)
       }
@@ -198,7 +192,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       playbackRequests.notifyStartError()
       seekRequests.invalidate()
       effectivePlayTracker.end()
-      listeningProgress?.end()
       audioRuntime.clear()
       state.isPlaying = false
       state.error = `Audio error: ${error.detail}`
@@ -216,45 +209,19 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     },
     onSeeking: () => {
       effectivePlayTracker.beginSeekingWithFallback()
-      listeningProgress?.beginSeekingWithFallback()
     },
     onSeeked: () => {
       effectivePlayTracker.endSeeking()
-      listeningProgress?.endSeeking()
     },
     onBufferingChange: (buffering) => {
       audioBuffering = buffering
       effectivePlayTracker.setBuffering(buffering)
-      listeningProgress?.setBuffering(buffering)
     },
   }
   const audioRuntime: PlaybackAudioRuntime = deps.createAudioRuntime(audioCallbacks)
 
   audioRuntime.setVolume(state.volume, state.isMuted)
 
-  const listeningProgress =
-    deps.getListeningEpoch && deps.recordListeningProgress
-      ? new ListeningProgressTracker({
-          getEpoch: deps.getListeningEpoch,
-          record: deps.recordListeningProgress,
-          snapshot: () => {
-            const snapshot = audioRuntime.getSnapshot()
-            return {
-              trackId: snapshot.trackId,
-              position: snapshot.currentTime,
-              duration: snapshot.duration,
-              playing: snapshot.isPlaying,
-              hasData: snapshot.hasCurrentData,
-            }
-          },
-          onError: (cause) =>
-            deps.diagnostics.warn({
-              scope: 'playback.achievements',
-              message: 'Failed to record listening evidence',
-              cause,
-            }),
-        })
-      : undefined
   const effectivePlayTracker = new EffectivePlayTracker({
     getThresholdPercent: () => effectivePlayThresholdPercent.value,
     isPlaybackCountable: (trackId) => {
@@ -311,7 +278,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     navigationSession.applyPlan(plan, state.currentTrack, state.queue)
     commitCurrentTrack(plan.track, plan.queue, audioRuntime.getSnapshot().duration)
     effectivePlayTracker.start(plan.track.id)
-    listeningProgress?.start(plan.track.id)
   }
 
   function resolveNavigationAdvance(trigger: PlaybackAdvanceTrigger, isCurrent: () => boolean) {
@@ -399,7 +365,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     const boundary = gaplessSession.acceptBoundary(nextTrackId)
     if (boundary.kind === 'ignore') return
     effectivePlayTracker.end(true)
-    listeningProgress?.finish(state.duration)
     seekRequests.invalidate()
     if (boundary.kind === 'entered') {
       if (missingTrackIds.has(boundary.plan.track.id)) {
@@ -456,7 +421,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     try {
       gaplessSession.endAudioLifetime()
       effectivePlayTracker.end()
-      listeningProgress?.end()
       audioRuntime.clear({ replacing: true })
 
       if (options?.recordHistory !== false) {
@@ -490,7 +454,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       state.currentTime = snapshot.currentTime
       effectivePlayTracker.updateDuration()
       effectivePlayTracker.setPlaying(snapshot.trackId === trackId && snapshot.isPlaying)
-      listeningProgress?.start(trackId)
       void gaplessSession.refresh(trackId)
     } catch (err) {
       if (!playbackRequests.isCurrent(pendingToken)) {
@@ -516,7 +479,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     if (decision.kind === 'noop') return
     if (decision.kind === 'stop') {
       effectivePlayTracker.end()
-      listeningProgress?.end()
       audioRuntime.pause()
       state.isPlaying = false
       if (decision.resetTime) state.currentTime = 0
@@ -534,7 +496,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
       if (!playbackRequests.isCurrent(pendingToken)) return
       state.currentTime = 0
       effectivePlayTracker.start(plan.track.id)
-      listeningProgress?.start(plan.track.id)
       await audioRuntime.resume()
       return
     }
@@ -800,7 +761,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     playbackRequests.invalidate()
     gaplessSession.cancelPreload()
     effectivePlayTracker.setPlaying(false)
-    listeningProgress?.setPlaying(false)
     audioRuntime.pause()
     state.isPlaying = false
   }
@@ -863,7 +823,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     if (isDisposed || trackId === null) return
     const request = seekRequests.begin()
     effectivePlayTracker.beginSeekingWithFallback()
-    listeningProgress?.beginSeekingWithFallback()
     gaplessSession.cancelPreload()
     const isCurrentSeek = () =>
       !isDisposed &&
@@ -983,7 +942,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     pausedByUser = true
     playbackRequests.invalidate()
     effectivePlayTracker.end()
-    listeningProgress?.end()
     gaplessSession.endAudioLifetime()
     audioRuntime.clear()
     state.currentIndex = -1
@@ -1127,7 +1085,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     }
     if (event.reason === 'play-stats-reset') {
       effectivePlayTracker.discardPendingRecords()
-      listeningProgress?.discardPendingRecords()
     }
     if (event.reason === 'track-missing') removeMissingTracksFromPlayback(event.trackIds)
     if (['track-added', 'track-restored', 'track-relocated'].includes(event.reason)) {
@@ -1141,19 +1098,10 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   })
 
   const unsubscribeShutdown = deps.onPrepareShutdown?.(async () => {
-    const deadline = performance.now() + PLAYBACK_STATISTICS_SHUTDOWN_TIMEOUT_MS
-    const results = await Promise.allSettled([
-      effectivePlayTracker.shutdown(),
-      listeningProgress?.shutdown(),
-    ])
-    const failure = results.find((result) => result.status === 'rejected')
     try {
-      if (failure) throw failure.reason
-      // A track can finish while the listening batches are still being saved.
-      await effectivePlayTracker.shutdown(Math.max(0, deadline - performance.now()))
+      await effectivePlayTracker.shutdown()
     } catch (error) {
       effectivePlayTracker.resumeAfterFailedShutdown()
-      listeningProgress?.resumeAfterFailedShutdown()
       throw error
     }
   })
@@ -1168,7 +1116,6 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     gaplessSession.dispose()
     missingTrackIds.clear()
     effectivePlayTracker.dispose()
-    listeningProgress?.dispose()
     audioRuntime.dispose()
     unsubscribeShutdown?.()
     unsubscribeLibraryChanged()

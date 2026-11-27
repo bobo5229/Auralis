@@ -9,7 +9,6 @@ export function createWriteAdmissionRegistrar(
 ): IpcHandlerRegistrar {
   const writes = new Set<string>([
     ipcChannels.playback.recordEffectivePlay,
-    ipcChannels.playback.recordListeningProgress,
     ipcChannels.archive.resetPlayStats,
     ipcChannels.metadata.refreshTrack,
     ipcChannels.metadata.refreshTracks,

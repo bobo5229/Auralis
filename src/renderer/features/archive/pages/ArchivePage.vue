@@ -6,7 +6,6 @@ import { auralis } from '@renderer/shared/ipc/client'
 import AnnualHeatmap from '../components/AnnualHeatmap.vue'
 import ArchiveDayAlbums from '../components/ArchiveDayAlbums.vue'
 import ArchiveSeasonBanner from '../components/ArchiveSeasonBanner.vue'
-import ArchiveMilestoneCase from '../components/ArchiveMilestoneCase.vue'
 import { useAnnualPlayCounts } from '../composables/useAnnualPlayCounts'
 import { useDayTopAlbums } from '../composables/useDayTopAlbums'
 import { usePinnedArchiveDay } from '../composables/usePinnedArchiveDay'
@@ -52,10 +51,7 @@ const statusMessage = computed(() => {
 <template>
   <section class="archive-page" :aria-label="t('archive.title')">
     <div class="archive-calendar-section">
-      <div class="archive-overview">
-        <ArchiveSeasonBanner :year="year" class="archive-seasons" />
-        <ArchiveMilestoneCase />
-      </div>
+      <ArchiveSeasonBanner :year="year" class="archive-seasons" />
       <AnnualHeatmap
         :year="year"
         :days="days"
@@ -99,19 +95,10 @@ const statusMessage = computed(() => {
   margin: 0 auto;
 }
 
-.archive-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr);
-  align-items: stretch;
-  gap: 16px;
+.archive-seasons {
   margin: 0 2px 20px;
 }
 
-@container (max-width: 640px) {
-  .archive-overview {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .archive-status {
   margin: 16px 0 0;
   color: var(--auralis-text-muted);

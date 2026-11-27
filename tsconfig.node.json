@@ -9,7 +9,8 @@
     "src/preload/**/*.ts",
     "src/renderer/features/smartPlaylists/utils/smartPlaylistBuilder.ts",
     "src/renderer/features/facets/utils/facetOptions.ts",
-    "src/renderer/features/playback/core/listeningProgressTracker.ts",
+    "src/renderer/features/playback/core/effectivePlayTracker.ts",
+    "src/renderer/features/playback/core/effectivePlayThreshold.ts",
     "src/shared/**/*.ts"
   ],
   "compilerOptions": {

@@ -360,6 +360,9 @@ function handleNext(): void {
           class="transport-controls"
           :class="{ 'transport-controls--empty': !playback.state.currentTrack }"
         >
+          <span v-if="isFullLayout" class="player-bar-full-time" aria-hidden="true">
+            {{ elapsedClock }}
+          </span>
           <button
             v-tooltip="t('player.previous')"
             class="transport-control"
@@ -413,6 +416,9 @@ function handleNext(): void {
               />
             </svg>
           </button>
+          <span v-if="isFullLayout" class="player-bar-full-time" aria-hidden="true">
+            {{ durationClock }}
+          </span>
         </div>
 
         <TrackProgressInfo :show-progress="!isFullLayout" :show-split-clocks="!isFullLayout" />
@@ -559,11 +565,6 @@ function handleNext(): void {
         </div>
       </div>
 
-      <div v-if="isFullLayout" class="player-bar-full-time" aria-hidden="true">
-        <span>{{ elapsedClock }}</span>
-        <span class="player-bar-full-time-divider">/</span>
-        <span>{{ durationClock }}</span>
-      </div>
       <div v-if="isFullLayout" class="player-bar-full-progress">
         <PlayerBarProgress />
       </div>

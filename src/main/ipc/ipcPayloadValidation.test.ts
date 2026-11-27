@@ -13,7 +13,6 @@ function flattenChannels(value: object): string[] {
 }
 
 const nonInvokeChannels = new Set<string>([
-  ipcChannels.archive.badgeAchievementsChanged,
   ipcChannels.playback.spectrumFrame,
   ipcChannels.playback.nativeEvent,
   ipcChannels.app.prepareShutdown,
@@ -115,8 +114,8 @@ describe('domain IPC payload validation coverage', () => {
     )
 
     expect(actualChannels).toEqual(expectedChannels)
-    expect(actualChannels).toHaveLength(71)
-    expect(kinds).toEqual({ void: 23, optional: 5, required: 43 })
+    expect(actualChannels).toHaveLength(68)
+    expect(kinds).toEqual({ void: 21, optional: 5, required: 42 })
   })
 
   it('enforces the declared void, optional, and required argument contracts', () => {

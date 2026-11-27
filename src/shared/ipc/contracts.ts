@@ -1,6 +1,4 @@
 import type { PlaylistMembership } from '@shared/types/playlistMembership'
-import type { BadgeAchievements } from '@shared/types/badgeAchievements'
-import type { ListeningProgressBatch } from '@shared/types/listeningEvidence'
 import type { AppInfo, LibraryStats } from '@shared/types/app'
 import type { UiLocale } from '@shared/uiLocale'
 import type { WindowBehaviorState, WindowCloseBehavior } from '@shared/types/windowBehavior'
@@ -104,7 +102,6 @@ export interface IpcSendContract {
 
 export interface IpcEventContract {
   'app:prepare-shutdown': void
-  'archive:badge-achievements-changed': void
   'playlists:changed': PlaylistChangedEvent
   'playback:spectrum-frame': PlaybackSpectrumFrame
   'playback:native-event': NativePlaybackEvent
@@ -346,18 +343,6 @@ export interface IpcInvokeContract {
   'playback:release-read-lease': {
     request: { leaseId: string }
     response: { ok: true }
-  }
-  'archive:get-badge-achievements': {
-    request: void
-    response: BadgeAchievements
-  }
-  'playback:get-listening-epoch': {
-    request: void
-    response: number
-  }
-  'playback:record-listening-progress': {
-    request: ListeningProgressBatch
-    response: { ok: boolean; epoch: number }
   }
   'archive:get-annual-play-counts': {
     request: { year: number }

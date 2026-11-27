@@ -4,17 +4,13 @@ import { ipcChannels } from '@shared/ipc/channels'
 import { DatabaseWriteAdmission } from '@main/database/databaseWriteAdmission'
 import { createValidatedIpcRegistrar } from './validatedIpcRegistrar'
 import { createWriteAdmissionRegistrar } from './writeAdmissionRegistrar'
-import { registerBadgeAchievementIpcHandlers } from './registerBadgeAchievementIpcHandlers'
+import { registerPlaybackArchiveIpcHandlers } from './registerPlaybackArchiveIpcHandlers'
 
 const event = {} as IpcMainInvokeEvent
 const payload = {
-  epoch: 0,
   sessionId: 'one',
-  sequence: 1,
   trackId: 1,
-  samples: [
-    { startedAtIso: '2026-10-28T12:00:00.000Z', startSeconds: 0, endSeconds: 1, playedSeconds: 1 },
-  ],
+  playedAtIso: '2026-10-28T12:00:00.000Z',
 }
 describe('IPC write admission', () => {
   it('delays the actual write and success event, while reads remain available', async () => {
@@ -25,19 +21,35 @@ describe('IPC write admission', () => {
       register: (c, h) => handlers.set(c, h),
       isTrustedSender: () => true,
     })
-    const record = vi.fn(() => ({ ok: true, epoch: 0 }))
+    const record = vi.fn(() => ({ ok: true, recorded: true }))
     const changed = vi.fn()
-    registerBadgeAchievementIpcHandlers(
-      createWriteAdmissionRegistrar(registrar, gate),
-      { record, getEpoch: () => 9, getAchievements: vi.fn() },
-      changed,
-    )
-    const pending = handlers.get(ipcChannels.playback.recordListeningProgress)!(event, payload)
+    const counts = [{ date: '2026-10-27', playCount: 9, durationSeconds: 1800 }]
+    registerPlaybackArchiveIpcHandlers(createWriteAdmissionRegistrar(registrar, gate), {
+      libraryService: {
+        getPlaybackTrack: vi.fn(),
+        getRandomTrack: vi.fn(),
+        getRandomAlbumTracks: vi.fn(),
+        getAlbumTracks: vi.fn(),
+      },
+      playStatsService: {
+        recordEffectivePlay: record,
+        getAnnualPlayCounts: () => counts,
+        getAnnualSummary: vi.fn(),
+        getDayTopTracks: vi.fn(),
+        getDayTopAlbums: vi.fn(),
+        resetAll: vi.fn(),
+      },
+      getAudioUrl: vi.fn(),
+      notifyLibraryChanged: changed,
+    })
+    const pending = handlers.get(ipcChannels.playback.recordEffectivePlay)!(event, payload)
     expect(record).not.toHaveBeenCalled()
     expect(changed).not.toHaveBeenCalled()
-    expect(handlers.get(ipcChannels.playback.getListeningEpoch)!(event)).toBe(9)
+    expect(handlers.get(ipcChannels.archive.getAnnualPlayCounts)!(event, { year: 2026 })).toEqual(
+      counts,
+    )
     lease.release()
-    await expect(pending).resolves.toEqual({ ok: true, epoch: 0 })
+    await expect(pending).resolves.toEqual({ ok: true, recorded: true })
     expect(record).toHaveBeenCalledOnce()
     expect(changed).toHaveBeenCalledOnce()
   })

@@ -15,7 +15,6 @@
 | [智能歌单](#智能歌单) | 智能歌单编辑器                             |
 | [唱片机](#唱片机)     | 换片视觉原型                               |
 | [共享素材](#共享素材) | 尚未归属到单个原型的素材                   |
-| [归档原型](#归档原型) | 已结束迭代的早期探索，保留供回看           |
 | [本机草稿](#本机草稿) | Git 忽略的本地设计资料                     |
 
 需要启动方式和隔离验证说明时，优先打开对应目录的 `README.md`。独立原型目录以 index.html 为入口；通常可直接在浏览器打开，部分页面依赖仓库内脚本或资源。
@@ -102,33 +101,6 @@
 
 - [test-cover.png](assets/test-cover.png)：旧封面测试图，当前归属和用途尚未确认。
 - [OPPO Sans 4.0](assets/fonts/OPPO_Sans_4.0.woff2)：本地字体文件。
-
-## 归档原型
-
-这些原型已停止作为当前设计入口继续迭代。归档表示保留历史探索，不代表其中方案已实现或仍是产品方向。
-
-### 音乐归档与物件
-
-- [经典 Macintosh](archive/classic-mac/index.html)
-- [软盘材质](archive/floppy-material-prototype/index.html)
-- [软盘与花卉](archive/floppy-putty/index.html)
-- [日期软盘交互（Macintosh）](archive/mac-diskbox-demo/index.html)
-- [新归档页草稿](archive/new-archive-prototype/index.html)
-- [夜井星空](archive/night-well/index.html)
-- [包装袋撕开交互](archive/pouch-tear/index.html)
-- [雨窗原型](archive/rainy-window-prototype/index.html)
-- [星际光标交互](archive/starfield-cursor-demo/index.html)
-- [季节拨盘](archive/season-dial/README.md)
-
-### 已独立成目录的原型
-
-- [2.5D 专辑侧立](archive/album-spines/README.md)
-- [Aluminum Radio](archive/Aluminum-Radio/index.html)
-- [徽章收藏盒材质](archive/badge-case-material/README.md)
-- [每日演唱会纪念票](archive/concert-ticket/README.md)
-- [珐琅徽章材质](archive/enamel-milestone/glsl/README.md)
-
-归档素材集中在 [archive/assets/](archive/assets)；品牌素材见 [brand/assets/](brand/assets)，专辑素材见 [albums/assets/](albums/assets) 和各专辑原型目录。
 
 ## 本机草稿
 

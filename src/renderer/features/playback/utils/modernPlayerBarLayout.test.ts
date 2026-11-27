@@ -8,10 +8,10 @@ import {
 
 describe('modernPlayerBarLayout', () => {
   it('keeps the docked controls separated at the narrow threshold', () => {
-    expect(DOCKED_PLAYER_BAR_UTILITIES_OVERFLOW_BELOW_PX).toBe(512)
+    expect(DOCKED_PLAYER_BAR_UTILITIES_OVERFLOW_BELOW_PX).toBe(640)
     expect(shouldOverflowDockedUtilities(480)).toBe(true)
-    expect(shouldOverflowDockedUtilities(511)).toBe(true)
-    expect(shouldOverflowDockedUtilities(512)).toBe(false)
+    expect(shouldOverflowDockedUtilities(639)).toBe(true)
+    expect(shouldOverflowDockedUtilities(640)).toBe(false)
   })
 
   it('moves lyrics and mode behind overflow at or below 640px', () => {

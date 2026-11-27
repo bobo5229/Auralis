@@ -39,7 +39,7 @@ it('keeps the newest play when a delayed tracker request succeeds on retry', asy
     db.exec(`INSERT INTO tracks(id,file_path,title,duration_seconds) VALUES
       (1,'one.flac','One',5),(2,'two.flac','Two',5)`)
     const repo = new PlayStatsRepository(db)
-    const service = new PlayStatsService(repo, () => repo.resetAll())
+    const service = new PlayStatsService(repo)
     let rejectOld!: (reason: unknown) => void
     let oldSession: string | undefined
     let token = 0
@@ -196,7 +196,7 @@ it('keeps effective-play recording and statistics-backed smart playlist ordering
     db.exec(`INSERT INTO tracks(id,file_path,title,duration_seconds) VALUES
       (1,'one.flac','One',180),(2,'two.flac','Two',240)`)
     const repo = new PlayStatsRepository(db)
-    const service = new PlayStatsService(repo, () => repo.resetAll())
+    const service = new PlayStatsService(repo)
     const record = (trackId: number, sessionId: string, day: number) =>
       service.recordEffectivePlay({
         trackId,
@@ -256,7 +256,7 @@ it('reads the full year including leap day and boundaries without changing persi
     const snapshot = () => db.prepare('SELECT * FROM daily_play_stats ORDER BY play_date').all()
     const before = snapshot()
     const repo = new PlayStatsRepository(db)
-    const service = new PlayStatsService(repo, () => repo.resetAll())
+    const service = new PlayStatsService(repo)
     expect(service.getAnnualPlayCounts(2024)).toEqual([
       { date: '2024-01-01', playCount: 1, durationSeconds: 0 },
       { date: '2024-02-29', playCount: 5, durationSeconds: 0 },
@@ -303,7 +303,7 @@ it('ranks at most three daily tracks including removed history with stable ties 
       ].map((table) => db.prepare(`SELECT * FROM ${table}`).all())
     const before = snapshot()
     const repo = new PlayStatsRepository(db)
-    const service = new PlayStatsService(repo, () => repo.resetAll())
+    const service = new PlayStatsService(repo)
     expect(service.getDayTopTracks('2026-10-09')).toEqual([
       {
         artworkCacheKey: null,
@@ -354,7 +354,7 @@ it('ranks daily albums by duration, excludes unknown albums, and includes remove
       ].map((table) => db.prepare(`SELECT * FROM ${table}`).all())
     const before = snapshot()
     const repo = new PlayStatsRepository(db)
-    const service = new PlayStatsService(repo, () => repo.resetAll())
+    const service = new PlayStatsService(repo)
     expect(service.getDayTopAlbums('2026-10-09')).toEqual([
       {
         album: 'Alpha',

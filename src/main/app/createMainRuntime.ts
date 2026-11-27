@@ -1,7 +1,5 @@
 import { createRendererShutdownBarrier } from '@main/app/rendererShutdown'
 import { LibraryCatalogWorkerHost } from '@main/features/libraryCatalog/libraryCatalogWorkerHost'
-import { BadgeAchievementRepository } from '@main/repositories/badgeAchievementRepository'
-import { resetListeningHistory } from '@main/services/resetListeningHistory'
 import { app, BrowserWindow, shell } from 'electron'
 import type { PlaylistChangedEvent } from '@shared/types/playlistEvents'
 import { ipcChannels } from '@shared/ipc/channels'
@@ -176,10 +174,7 @@ export async function createMainRuntime(
   })
 
   const playStatsRepository = new PlayStatsRepository(db)
-  const badgeAchievementRepository = new BadgeAchievementRepository(db)
-  const playStatsService = new PlayStatsService(playStatsRepository, () =>
-    resetListeningHistory(db, playStatsRepository, badgeAchievementRepository),
-  )
+  const playStatsService = new PlayStatsService(playStatsRepository)
   const playlistRepository = new PlaylistRepository(db)
   const smartPlaylistRepository = new SmartPlaylistRepository(db)
   const publishPlaylistChange = (event: PlaylistChangedEvent) =>
@@ -261,16 +256,13 @@ export async function createMainRuntime(
       },
     },
     playlists: { playlistService, smartPlaylistService, getSmartTrackCounts },
-    badgeAchievements: badgeAchievementRepository,
-    onBadgeAchievementsChanged: () =>
-      sendToRenderer(ipcChannels.archive.badgeAchievementsChanged, undefined),
     playbackArchive: { libraryService, playStatsService, getAudioUrl, notifyLibraryChanged },
     metadata: { metadataRefreshService },
   })
 
   return {
     async shutdown() {
-      // Stop producers before asking renderers to flush final listening evidence.
+      // Stop producers before asking renderers to flush final effective play counts.
       // They may resume each other during scan cleanup, so stop is idempotent.
       const producers = await Promise.allSettled([
         artworkMaintenanceService.shutdown(),

@@ -92,7 +92,7 @@ function onKeyDown(event: KeyboardEvent) {
     @keydown="onKeyDown"
     @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
   >
-    <span class="auralis-selection-marker" aria-hidden="true"></span>
+    <span class="auralis-track-focus-marker" aria-hidden="true"></span>
     <div
       class="most-played-artwork"
       :style="{ borderRadius: `${coverArtworkRounded ? coverArtworkRadius : 0}px` }"

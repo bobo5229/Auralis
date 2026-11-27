@@ -23,7 +23,6 @@
 - [歌曲改名与移动后的路径找回](library/TECHDOC-track-path-relocation-2026-10-04.md)记录唯一匹配时保留歌曲身份及关联数据的处理方案、扫描与监听实现和验证范围。
 - [确认删除文件后的曲库清理](library/TECHDOC-deleted-track-cleanup-2026-10-04.md)记录全量扫描后的曲库、歌单与收听历史处理，以及当时的实现和验证证据。
 - [曲库流派上层统计](metadata/REPORT-genre-upper-classification-2026-10-04.md)保存 2026-10-04 的样本统计和映射草案，数值不代表实时曲库。
-- [聆听纪念成就](archive/TECHDOC-badge-achievements.md)记录播放时长、聆听日与专辑完成度的判定及生命周期。
 - [外部元数据同步](metadata/TECHDOC-external-metadata-sync-2026-11-06.md)记录移除内置编辑及播放中编辑后的文件读取、历史恢复和播放边界；正常播放读租约与旧备份恢复代码保留。
 - [元数据体系优化技术方案](metadata/TECHDOC-metadata-system-optimization-2026-10-28.md)承接 2026-10-28 审计，规划文件值、历史覆盖、日期、多值写回与封面来源的统一；附 S1–S5 实施与独立验收记录。
 - [元数据编辑面板扩展技术方案](metadata/TECHDOC-metadata-editor-roadmap-2026-10-28.md)记录编辑恢复、编号、专辑批量和内嵌封面等 E1–E6 历史阶段；内置元数据编辑及播放中编辑能力已移除。

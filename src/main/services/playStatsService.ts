@@ -10,10 +10,7 @@ export class PlayStatsService {
   /** Last N recorded sessionIds; Set preserves insertion order for FIFO eviction. */
   private readonly recordedSessions = new Set<string>()
 
-  constructor(
-    private readonly playStatsRepo: PlayStatsRepository,
-    private readonly resetHistory: () => void,
-  ) {}
+  constructor(private readonly playStatsRepo: PlayStatsRepository) {}
 
   recordEffectivePlay(payload: { trackId: number; sessionId: string; playedAtIso: string }): {
     ok: boolean
@@ -95,7 +92,7 @@ export class PlayStatsService {
   }
 
   resetAll(): { ok: true } {
-    this.resetHistory()
+    this.playStatsRepo.resetAll()
     this.recordedSessions.clear()
     return { ok: true }
   }

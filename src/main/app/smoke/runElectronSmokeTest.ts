@@ -811,6 +811,48 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
       if (!absent) throw new Error('Retired presentation APIs remain exposed')
     })
 
+    await record(
+      'listening archive retains its calendar and annual summary without badges',
+      async () => {
+        const renderer = mainWindow.webContents
+        await renderer.executeJavaScript(`window.location.hash = '#/archive?year=2024'`)
+        try {
+          await waitFor('archive calendar and full-width annual summary entry', () =>
+            renderer.executeJavaScript(`(() => {
+            const section = document.querySelector('.archive-calendar-section')
+            const banner = section?.querySelector('.archive-season-banner')
+            return Boolean(section?.querySelector('.heatmap-cell--interactive') &&
+              banner?.querySelector('.season-banner-link') &&
+              banner.clientWidth >= section.clientWidth - 4)
+          })()`),
+          )
+          const retired = await renderer.executeJavaScript(`(() => {
+          const { archive, playback } = window.auralis
+          return !document.querySelector('.archive-milestone-case') &&
+            !('getBadgeAchievements' in archive) && !('onBadgeAchievementsChanged' in archive) &&
+            !('getListeningEpoch' in playback) && !('recordListeningProgress' in playback)
+        })()`)
+          if (!retired) throw new Error('Retired badge UI or IPC remains available')
+          await renderer.executeJavaScript(
+            `document.querySelector('.heatmap-cell--interactive').click()`,
+          )
+          await waitFor('archive day albums', () =>
+            renderer.executeJavaScript(`Boolean(document.querySelector('.archive-day-albums'))`),
+          )
+          await renderer.executeJavaScript(`document.querySelector('.season-banner-link').click()`)
+          await waitFor('archive annual summary', () =>
+            renderer.executeJavaScript(`window.location.hash === '#/archive/summary/2024' &&
+            Boolean(document.querySelector('.archive-summary-page'))`),
+          )
+        } finally {
+          await renderer.executeJavaScript(`window.location.hash = '#/songs'`)
+          await waitFor('library after archive', () =>
+            renderer.executeJavaScript(`Boolean(document.querySelector('.library-page'))`),
+          )
+        }
+      },
+    )
+
     await record('registered main window retains library IPC and four sidebar tools', async () => {
       const probe = await mainWindow.webContents.executeJavaScript(`(async () => {
         const roots = await window.auralis.library.getRoots()

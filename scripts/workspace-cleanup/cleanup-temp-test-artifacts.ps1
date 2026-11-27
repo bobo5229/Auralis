@@ -8,9 +8,7 @@
   .gitignore 标记的测试缓存。脚本拒绝删除受版本控制的文件、未列入范围的
   output 文件、真实路径诊断目录，以及含重解析点的目录树。
 
-  含 node_modules 联接点的三个提交快照仅逐个删除 Git 未跟踪文件，保留联接点。
-  output/badge-glsl-validation/latest.json 仅在它指向本次将清理的临时运行目录时
-  恢复到 HEAD。
+  含 node_modules 联接点的两个提交快照仅逐个删除 Git 未跟踪文件，保留联接点。
 
 .EXAMPLE
   pwsh -NoProfile -File ./scripts/workspace-cleanup/cleanup-temp-test-artifacts.ps1
@@ -54,33 +52,8 @@ if (-not $gitRoot.Equals($workspaceRoot, [StringComparison]::OrdinalIgnoreCase))
 # Exact generated artifact roots observed in this workspace. New output paths are not
 # added automatically; an unclassified path makes the plan fail closed.
 $artifactDirectories = @(
-    'output/badge-achievement-review',
-    'output/badge-achievements',
-    'output/badge-all',
-    'output/badge-caption',
-    'output/badge-cold-open',
-    'output/badge-commit-snapshot-1793155550337',
-    'output/badge-keyboard',
-    'output/badge-open-performance',
-    'output/badge-open-performance-compare',
-    'output/badge-preload',
-    'output/badge-switch-resize-recheck',
-    'output/badge-transition',
-    'output/badge-transition-review',
-    'output/badge-ui-critique',
-    'output/badge-ui-polish',
-    'output/badge-glsl-validation/run-1793159277565',
-    'output/badge-glsl-validation/run-1793159436025',
-    'output/badge-glsl-validation/run-1793159588265',
-    'output/badge-glsl-validation/run-1793159836284',
-    'output/badge-glsl-validation/run-1793159878170',
-    'output/badge-glsl-validation/run-1793160138614',
-    'output/day-top3-preview',
     'output/flashcard-refined-demo',
     'output/font-budget-check',
-    'output/hours1000-redesign',
-    'output/hours1000-texture',
-    'output/hours1000-track-details',
     'output/metadata-build',
     'output/metadata-commit-check',
     'output/metadata-commit-final',
@@ -89,33 +62,11 @@ $artifactDirectories = @(
 )
 
 $artifactFiles = @(
-    'output/badge-achievements-check.mjs',
-    'output/badge-all-check.mjs',
-    'output/badge-caption-check.mjs',
-    'output/badge-cold-open-check.mjs',
-    'output/badge-combined.index',
-    'output/badge-commit-merge-state.json',
-    'output/badge-commit-message.txt',
-    'output/badge-commit-state.json',
-    'output/badge-commit.index',
-    'output/badge-keyboard-check.mjs',
-    'output/badge-open-performance.mjs',
-    'output/badge-preload-check.mjs',
-    'output/badge-transition-check.mjs',
-    'output/badge-ui-critique-a.mjs',
-    'output/badge-ui-polish-check.mjs',
-    'output/commit-badges-isolated.mjs',
-    'output/day-top3-preview.mjs',
     'output/font-budget-check.mjs',
     'output/font-fix.index',
-    'output/hours1000-texture.mjs',
-    'output/hours1000-track-details.mjs',
     'output/metadata-final.index',
     'output/metadata-ui-check.mjs',
-    'output/playbar-cover-fixture.mjs',
-    'output/prepare-badge-index-merge.mjs',
-    'output/redesign-hours1000.mjs',
-    'output/stage-badge-commit.mjs'
+    'output/playbar-cover-fixture.mjs'
 )
 
 # Exact ignored cache/build directories from .gitignore. Caches nested inside one of
@@ -123,10 +74,6 @@ $artifactFiles = @(
 $ignoredCacheDirectories = @(
     'output/album-entry-review-20261017/isolated-profile',
     'output/album-indicator-color-validation/isolated-profile',
-    'output/badge-case-shell/isolated-profile',
-    'output/badge-player-integration/isolated-profile',
-    'output/badge-player-integration/renderer-build',
-    'output/badge-player-performance/isolated-profile',
     'output/bitrate-settings-validation/isolated-profile',
     'output/cd-track-alignment-validation/isolated-profile',
     'output/cd-track-bars-validation/isolated-profile',
@@ -327,31 +274,6 @@ function New-CleanupPlan {
         $fingerprint.Add(('CACHE|{0}|{1}|{2}' -f $relative, $inventory.Files.Count, $bytes))
     }
 
-    $pointerRelative = 'output/badge-glsl-validation/latest.json'
-    $pointerFull = Join-Path $workspaceRoot $pointerRelative
-    $restorePointer = $false
-    $pointerHash = $null
-    $null = & git -C $workspaceRoot diff --cached --quiet -- $pointerRelative
-    if ($LASTEXITCODE -ne 0) { throw 'The validation pointer is staged; refusing to overwrite staged content.' }
-    $null = & git -C $workspaceRoot diff --quiet -- $pointerRelative
-    $pointerDiff = $LASTEXITCODE
-    if ($pointerDiff -notin @(0, 1)) { throw 'Unable to inspect the tracked validation pointer.' }
-    if ($pointerDiff -eq 1) {
-        $pointerObject = Get-Content -LiteralPath $pointerFull -Raw | ConvertFrom-Json -ErrorAction Stop
-        if (@($pointerObject.PSObject.Properties.Name).Count -ne 1 -or $pointerObject.PSObject.Properties.Name -notcontains 'output') {
-            throw 'The modified validation pointer has an unexpected shape; preserving it.'
-        }
-        $pointedFull = [IO.Path]::GetFullPath([string]$pointerObject.output)
-        $pointedRelative = [IO.Path]::GetRelativePath($workspaceRoot, $pointedFull).Replace('\', '/')
-        $pointsToPlannedRun = ($artifactDirectories -contains $pointedRelative) -and
-            (@($untrackedOutput | Where-Object { $_.StartsWith($pointedRelative + '/', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0)
-        if ($pointsToPlannedRun) {
-            $restorePointer = $true
-            $pointerHash = (Get-FileHash -LiteralPath $pointerFull -Algorithm SHA256).Hash
-            $fingerprint.Add(('RESTORE|{0}|{1}' -f $pointerRelative, $pointerHash))
-        }
-    }
-
     $sortedFingerprint = @($fingerprint | Sort-Object -CaseSensitive)
     $hashBytes = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($sortedFingerprint -join "`n")))
     $planId = [Convert]::ToHexString($hashBytes).ToLowerInvariant()
@@ -359,8 +281,7 @@ function New-CleanupPlan {
     $totalFiles = [long](($actions | Measure-Object FileCount -Sum).Sum)
     return [pscustomobject]@{
         Actions = $actions; PlanId = $planId; TotalBytes = $totalBytes
-        TotalFiles = $totalFiles; RestorePointer = $restorePointer
-        PointerPath = $pointerFull; PointerHash = $pointerHash
+        TotalFiles = $totalFiles
     }
 }
 
@@ -379,9 +300,6 @@ Write-Host 'Mode: permanent removal; tracked evidence and review documents stay 
 $plan.Actions | Sort-Object RelativePath | ForEach-Object {
     $note = if ($_.Kind -eq 'UntrackedFiles') { ' (preserving linked node_modules)' } else { '' }
     Write-Host ('  {0,-14} {1,5} files  {2,9}  {3}{4}' -f $_.Kind, $_.FileCount, (Format-Size $_.Bytes), $_.RelativePath, $note)
-}
-if ($plan.RestorePointer) {
-    Write-Host '  Restore tracked output/badge-glsl-validation/latest.json to HEAD (its current run is being removed).'
 }
 Write-Host "PlanId: $($plan.PlanId)"
 
@@ -403,19 +321,10 @@ if (-not $currentPlan.PlanId.Equals($plan.PlanId, [StringComparison]::OrdinalIgn
 }
 
 $targetSummary = "$($plan.TotalFiles) files ($(Format-Size $plan.TotalBytes)) from $($plan.Actions.Count) exact output paths"
-if ($plan.RestorePointer) { $targetSummary += ' and restore the generated tracked run pointer' }
 if (-not $PSCmdlet.ShouldProcess($targetSummary, 'Permanently remove approved temporary outputs')) {
     return
 }
 
-if ($plan.RestorePointer) {
-    $currentHash = (Get-FileHash -LiteralPath $plan.PointerPath -Algorithm SHA256).Hash
-    if (-not $currentHash.Equals($plan.PointerHash, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'The tracked validation pointer changed after planning; aborting before deletion.'
-    }
-    $null = & git -C $workspaceRoot restore --source=HEAD --worktree -- 'output/badge-glsl-validation/latest.json'
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to restore the generated validation pointer from HEAD.' }
-}
 
 $removedFiles = 0L
 $removedBytes = 0L
@@ -439,7 +348,7 @@ foreach ($action in $plan.Actions) {
     }
 }
 
-# Prune empty directories left in the three snapshots that contain a shared junction.
+# Prune empty directories left in snapshots that contain a shared junction.
 foreach ($action in @($plan.Actions | Where-Object { $_.Kind -eq 'UntrackedFiles' })) {
     $tree = Get-SafeTreeInventory $action.FullPath
     $directories = @($tree.Directories | Sort-Object { $_.FullName.Length } -Descending)
@@ -451,4 +360,3 @@ foreach ($action in @($plan.Actions | Where-Object { $_.Kind -eq 'UntrackedFiles
 }
 
 Write-Host "Cleanup complete: $removedFiles files; $(Format-Size $removedBytes) removed."
-if ($plan.RestorePointer) { Write-Host 'Tracked validation pointer restored to HEAD.' }

@@ -101,11 +101,9 @@ describe('playback statistics and annual archive IPC', () => {
     )
     expect(untrusted.getPlaybackTrack).not.toHaveBeenCalled()
   })
-  it('keeps archive statistics registration separate from badge evidence', () => {
+  it('registers only the retained archive statistics channels', () => {
     const { handlers } = createFixture()
     expect(Object.values(ipcChannels.archive)).toEqual([
-      'archive:get-badge-achievements',
-      'archive:badge-achievements-changed',
       'archive:get-annual-play-counts',
       'archive:get-annual-summary',
       'archive:get-day-top-tracks',

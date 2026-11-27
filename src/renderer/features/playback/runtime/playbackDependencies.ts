@@ -1,4 +1,3 @@
-import type { ListeningProgressBatch } from '@shared/types/listeningEvidence'
 import type { AlbumShuffleContext, PlaybackTrack } from '../types'
 import type { PlaybackAudioCallbacks, PlaybackAudioRuntime } from '../audio/playbackAudioRuntime'
 import { auralis } from '@renderer/shared/ipc/client'
@@ -22,10 +21,6 @@ export interface PlaybackDiagnosticsLogger {
 
 export interface PlaybackDependencies {
   onPrepareShutdown?: (callback: () => Promise<void>) => () => void
-  getListeningEpoch?: () => Promise<number>
-  recordListeningProgress?: (
-    payload: ListeningProgressBatch,
-  ) => Promise<{ ok: boolean; epoch: number }>
   getPlaybackTrack?: (trackId: number) => Promise<PlaybackTrack | null>
   getRandomTrack(excludeTrackId?: number): Promise<PlaybackTrack | null | undefined>
   getAlbumTracks(albumKey: {
@@ -66,8 +61,6 @@ export function createBrowserPlaybackDependencies(): PlaybackDependencies {
             }),
           )
       }),
-    getListeningEpoch: () => auralis.playback.getListeningEpoch(),
-    recordListeningProgress: (payload) => auralis.playback.recordListeningProgress(payload),
     getPlaybackTrack: (trackId) => auralis.playback.getTrack(trackId),
     createAudioRuntime: (callbacks) =>
       createNativePlaybackRuntime(callbacks, auralis.playback, (cause) =>

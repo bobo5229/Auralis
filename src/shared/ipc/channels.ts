@@ -70,8 +70,6 @@ export const ipcChannels = {
     getRandomAlbumTracks: 'playback:get-random-album-tracks',
     getAlbumTracks: 'playback:get-album-tracks',
     recordEffectivePlay: 'playback:record-effective-play',
-    recordListeningProgress: 'playback:record-listening-progress',
-    getListeningEpoch: 'playback:get-listening-epoch',
     acquireReadLease: 'playback:acquire-read-lease',
     releaseReadLease: 'playback:release-read-lease',
   },
@@ -80,8 +78,6 @@ export const ipcChannels = {
     command: 'system-media:command',
   },
   archive: {
-    getBadgeAchievements: 'archive:get-badge-achievements',
-    badgeAchievementsChanged: 'archive:badge-achievements-changed',
     getAnnualPlayCounts: 'archive:get-annual-play-counts',
     getAnnualSummary: 'archive:get-annual-summary',
     getDayTopTracks: 'archive:get-day-top-tracks',
