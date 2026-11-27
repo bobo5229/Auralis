@@ -18,8 +18,8 @@ import { createAnnualCalendar } from '../utils/annualCalendar'
 import { playCountIntensity } from '../utils/playCountIntensity'
 import { createHeatmapRipple } from '../runtime/heatmapRipple'
 
-const props = defineProps<{ year: number; days: DailyPlayCount[]; pinnedDate?: string | null }>()
-const emit = defineEmits<{ previousYear: []; nextYear: []; pinDate: [date: string] }>()
+const props = defineProps<{ year: number; days: DailyPlayCount[] }>()
+const emit = defineEmits<{ previousYear: []; nextYear: [] }>()
 const { t, locale } = useI18n()
 const calendar = computed(() => createAnnualCalendar(props.year))
 const counts = computed(() => new Map(props.days.map((day) => [day.date, day.playCount])))
@@ -30,7 +30,7 @@ const bubble = useArchiveDayBubble()
 const { date: bubbleDate, anchor: bubbleAnchor } = bubble
 const overlayId = useId()
 const root = ref<HTMLElement | null>(null)
-const focusDate = ref(props.pinnedDate ?? `${props.year}-01-01`)
+const focusDate = ref(`${props.year}-01-01`)
 let ripple: ReturnType<typeof createHeatmapRipple> | undefined
 const summary = computed(() => dayStats.value.get(bubbleDate.value ?? ''))
 const dateFormatter = computed(
@@ -60,21 +60,11 @@ function preview(date: string, event: PointerEvent) {
   bubble.preview(date, cell)
   ripple?.trigger(cell)
 }
-function focus(date: string, event: FocusEvent) {
+function showDay(date: string, event: Event) {
   focusDate.value = date
   bubble.preview(date, event.currentTarget as HTMLElement, true)
 }
-function pin(date: string) {
-  bubble.close()
-  focusDate.value = date
-  emit('pinDate', date)
-}
 function navigate(date: string, event: KeyboardEvent) {
-  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-    event.preventDefault()
-    pin(date)
-    return
-  }
   const dates = calendar.value.weeks.flat()
   const index = dates.indexOf(date)
   const row = index % 7
@@ -120,15 +110,9 @@ watch(
     bubble.close()
     ripple?.reset()
     void nextTick(() => ripple?.refresh())
-    focusDate.value = props.pinnedDate ?? `${props.year}-01-01`
+    focusDate.value = `${props.year}-01-01`
     const scroll = root.value?.querySelector('.heatmap-scroll')
     if (scroll) scroll.scrollLeft = 0
-  },
-)
-watch(
-  () => props.pinnedDate,
-  (date) => {
-    if (date) focusDate.value = date
   },
 )
 function visibilityChanged() {
@@ -232,25 +216,20 @@ const weekdayLabels = computed(() => {
                 v-if="date"
                 type="button"
                 class="heatmap-cell heatmap-cell--interactive"
-                :class="[
-                  `heatmap-cell--level-${playCountIntensity(counts.get(date) ?? 0)}`,
-                  {
-                    'heatmap-cell--pinned': pinnedDate === date,
-                  },
-                ]"
+                :class="`heatmap-cell--level-${playCountIntensity(counts.get(date) ?? 0)}`"
                 :data-date="date"
                 :tabindex="focusDate === date ? 0 : -1"
                 :aria-label="dateLabels.get(date)"
-                :aria-pressed="pinnedDate === date"
                 :aria-describedby="bubbleDate === date ? overlayId : undefined"
                 @pointerenter="preview(date, $event)"
                 @pointerleave="bubble.leave"
-                @focus="focus(date, $event)"
+                @focus="showDay(date, $event)"
                 @blur="bubble.leave"
                 @keydown="navigate(date, $event)"
-                @click="pin(date)"
-                @contextmenu.prevent="pin(date)"
-              ><span class="heatmap-dot" aria-hidden="true"></span></button>
+                @click="showDay(date, $event)"
+              >
+                <span class="heatmap-dot" aria-hidden="true"></span>
+              </button>
               <span v-else class="heatmap-cell heatmap-cell--padding" aria-hidden="true"></span>
             </template>
           </div>
@@ -443,19 +422,6 @@ const weekdayLabels = computed(() => {
 .heatmap-cell--interactive:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: 1px;
-}
-
-.heatmap-cell--pinned::after {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: calc(var(--heatmap-dot-size) + 6px);
-  height: calc(var(--heatmap-dot-size) + 6px);
-  border: 1px solid var(--auralis-text);
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  content: '';
 }
 
 .heatmap-cell--level-1 {

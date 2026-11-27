@@ -168,6 +168,18 @@ onBeforeUnmount(() => floatingPosition?.dispose())
   color: var(--auralis-text-muted);
   font-weight: 400;
 }
+.playback-mode-item.playback-mode-item-active,
+.playback-mode-item.playback-mode-item-active:is(:hover, :focus-visible) {
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
+}
+.playback-mode-item-active .playback-mode-description {
+  color: inherit;
+}
+.playback-mode-item-active:focus-visible {
+  outline: 2px solid var(--auralis-selection-fg);
+  outline-offset: -2px;
+}
 .playback-mode-menu--playbar {
   isolation: isolate;
   border: none;

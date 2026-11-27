@@ -432,7 +432,7 @@ button {
 }
 .search-categories button[aria-pressed='true'] {
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
 }
 .search-categories button[aria-pressed='true']:hover {
   background: var(--auralis-selection-hover-bg);
@@ -445,7 +445,7 @@ button {
   width: 14px;
   height: 2px;
   border-radius: 1px;
-  background: var(--auralis-selection-indicator);
+  background: currentColor;
 }
 button:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);

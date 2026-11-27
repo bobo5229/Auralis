@@ -67,6 +67,40 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))
 }
 
+async function assertSelectionContrast(
+  renderer: WebContents,
+  selector: string,
+  textSelectors: string[] = [],
+): Promise<void> {
+  await renderer.executeJavaScript(`(() => {
+    const item = document.querySelector(${JSON.stringify(selector)})
+    if (!item) throw new Error('Missing selected item: ' + ${JSON.stringify(selector)})
+    const style = getComputedStyle(item)
+    const channels = (color) => (color.match(/[0-9.]+/g) ?? []).map(Number)
+    const bg = channels(style.backgroundColor)
+    if (bg.length !== 3) throw new Error('The selected surface is translucent: ' + style.backgroundColor)
+    const luminance = (rgb) => rgb.reduce((total, value, index) => {
+      const channel = value / 255
+      const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      return total + [0.2126, 0.7152, 0.0722][index] * linear
+    }, 0)
+    const text = [item, ...${JSON.stringify(textSelectors)}.map((child) => {
+      const descendant = item.querySelector(child)
+      if (!descendant) throw new Error('Missing selected item content: ' + child)
+      return descendant
+    })]
+    for (const element of text) {
+      const color = getComputedStyle(element).color
+      const fg = channels(color)
+      const levels = [luminance(bg), luminance(fg)]
+      const contrast = (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05)
+      if (fg.length !== 3 || contrast < 4.5) {
+        throw new Error('Low selected contrast: ' + element.className + ' ' + color + ' / ' + style.backgroundColor)
+      }
+    }
+  })()`)
+}
+
 async function waitFor(
   description: string,
   predicate: () => boolean | Promise<boolean>,
@@ -473,6 +507,8 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
           throw new Error(`Settings modal did not mount correctly: ${JSON.stringify(probe)}`)
         }
 
+        await assertSelectionContrast(mainWindow.webContents, '.settings-dialog-nav .is-active')
+
         const playerBarOnRoute = (await mainWindow.webContents.executeJavaScript(
           `(() => {
           const el = document.querySelector('.player-bar')
@@ -811,50 +847,50 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
       if (!absent) throw new Error('Retired presentation APIs remain exposed')
     })
 
-    await record(
-      'listening archive keeps its calendar and daily albums after feature removal',
-      async () => {
-        const renderer = mainWindow.webContents
-        await renderer.executeJavaScript(`window.location.hash = '#/archive/summary/2024'`)
-        try {
-          await waitFor('archive calendar for the year in the legacy link', () =>
-            renderer.executeJavaScript(`(() => {
+    await record('listening archive shows daily statistics without the album display', async () => {
+      const renderer = mainWindow.webContents
+      await renderer.executeJavaScript(`window.location.hash = '#/archive/summary/2024'`)
+      try {
+        await waitFor('archive calendar for the year in the legacy link', () =>
+          renderer.executeJavaScript(`(() => {
             return window.location.hash === '#/archive?year=2024' &&
               Boolean(document.querySelector('.heatmap-cell[data-date="2024-02-29"]'))
           })()`),
-          )
-          const retired = await renderer.executeJavaScript(`(() => {
+        )
+        const retired = await renderer.executeJavaScript(`(() => {
           const { archive, playback } = window.auralis
           return !document.querySelector('.archive-milestone-case') &&
-            !document.querySelector('.archive-season-banner, .archive-summary-page') &&
+            !document.querySelector('.archive-season-banner, .archive-summary-page, .archive-day-albums') &&
             !('getAnnualSummary' in archive) &&
             !('getBadgeAchievements' in archive) && !('onBadgeAchievementsChanged' in archive) &&
             !('getListeningEpoch' in playback) && !('recordListeningProgress' in playback)
         })()`)
-          if (!retired) throw new Error('Retired archive UI or IPC remains available')
-          await renderer.executeJavaScript(
-            `document.querySelector('.archive-year-chevron').click()`,
-          )
-          await waitFor('calendar after selecting the previous year', () =>
-            renderer.executeJavaScript(
-              `Boolean(document.querySelector('.heatmap-cell[data-date="2023-02-01"]'))`,
-            ),
-          )
-          await renderer.executeJavaScript(
-            `document.querySelector('.heatmap-cell[data-date="2023-02-01"]').click()`,
-          )
-          await waitFor('archive albums for the selected day', () =>
-            renderer.executeJavaScript(`Boolean(document.querySelector('.archive-day-albums') &&
-              document.querySelector('.heatmap-cell[data-date="2023-02-01"][aria-pressed="true"]'))`),
-          )
-        } finally {
-          await renderer.executeJavaScript(`window.location.hash = '#/songs'`)
-          await waitFor('library after archive', () =>
-            renderer.executeJavaScript(`Boolean(document.querySelector('.library-page'))`),
-          )
-        }
-      },
-    )
+        if (!retired) throw new Error('Retired archive UI or IPC remains available')
+        await renderer.executeJavaScript(`document.querySelector('.archive-year-chevron').click()`)
+        await waitFor('calendar after selecting the previous year', () =>
+          renderer.executeJavaScript(
+            `Boolean(document.querySelector('.heatmap-cell[data-date="2023-02-01"]'))`,
+          ),
+        )
+        await renderer.executeJavaScript(
+          `document.querySelector('.heatmap-cell[data-date="2023-02-01"]').click()`,
+        )
+        await waitFor('listening statistics for the selected day', () =>
+          renderer.executeJavaScript(`Boolean(document.querySelector('.archive-day-summary') &&
+              document.querySelector('.heatmap-cell[data-date="2023-02-01"][aria-describedby]') &&
+              !document.querySelector('.archive-day-albums'))`),
+        )
+        const dailyAlbums = await renderer.executeJavaScript(
+          `window.auralis.archive.getDayTopAlbums('2023-02-01')`,
+        )
+        if (!Array.isArray(dailyAlbums)) throw new Error('Daily album statistics are unavailable')
+      } finally {
+        await renderer.executeJavaScript(`window.location.hash = '#/songs'`)
+        await waitFor('library after archive', () =>
+          renderer.executeJavaScript(`Boolean(document.querySelector('.library-page'))`),
+        )
+      }
+    })
 
     await record('registered main window retains library IPC and three sidebar tools', async () => {
       const probe = await mainWindow.webContents.executeJavaScript(`(async () => {
@@ -941,7 +977,8 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
 
     await record('later windows skip splash and retain the saved light theme', async () => {
       await mainWindow.webContents.executeJavaScript(
-        `localStorage.setItem('auralis-theme', 'light')`,
+        `localStorage.setItem('auralis-theme', 'light');
+         localStorage.setItem('auralis-light-accent', '#F16B52')`,
       )
       const laterWindow = createWindow({ showSplash: false })
       try {
@@ -971,6 +1008,20 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
         ) {
           throw new Error(`Later window startup did not skip splash: ${JSON.stringify(probe)}`)
         }
+        await assertSelectionContrast(laterWindow.webContents, '.sidebar-link-active', [
+          '.sidebar-link-icon',
+          '.sidebar-link-label',
+        ])
+        await laterWindow.webContents.executeJavaScript(`window.location.hash = '#/search'`)
+        await waitFor('light theme search categories', () =>
+          laterWindow.webContents.executeJavaScript(
+            `Boolean(document.querySelector('.search-categories [aria-pressed="true"]'))`,
+          ),
+        )
+        await assertSelectionContrast(
+          laterWindow.webContents,
+          '.search-categories [aria-pressed="true"]',
+        )
       } finally {
         laterWindow.destroy()
       }
@@ -1041,6 +1092,22 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
     await record('read-only metadata menus, lyrics, refresh and source files', () =>
       runMetadataReadOnlySmokeChecks(mainWindow),
     )
+
+    await record('selected song text is readable on an opaque fill', async () => {
+      const renderer = mainWindow.webContents
+      await renderer.executeJavaScript(`document.querySelector('.song-row')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      )`)
+      await waitFor('selected song row', () =>
+        renderer.executeJavaScript(`Boolean(document.querySelector('.song-row--selected'))`),
+      )
+      await assertSelectionContrast(renderer, '.song-row--selected', [
+        '.song-title',
+        '.song-artist',
+        '.song-album',
+        '.song-duration',
+      ])
+    })
 
     await record('no main-frame load or renderer failure occurred', () => {
       if (loadFailures.length > 0) throw new Error(loadFailures.join('\n'))

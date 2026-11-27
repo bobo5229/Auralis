@@ -127,14 +127,12 @@ const focusedComposer = computed(() => {
   const track = focusedAlbum.value?.tracks.find((item) => item.id === trackId)
   return presentCdTrackComposers(track?.composer)
 })
-const { cdMode, ringTrackMatches, playCdTrack, cycleMode, toggleCdPlayback } = useCdPlaybackSession(
-  {
-    albums: albumInfo,
-    focusedAlbum,
-    playback,
-    isUnavailable: () => loading.value || failed.value,
-  },
-)
+const { ringTrackMatches, playCdTrack, toggleCdPlayback } = useCdPlaybackSession({
+  albums: albumInfo,
+  focusedAlbum,
+  playback,
+  isUnavailable: () => loading.value || failed.value,
+})
 const ringArtworkKey = computed(() =>
   ringTrackMatches.value ? (playback.state.currentTrack?.artworkCacheKey ?? null) : null,
 )
@@ -366,11 +364,9 @@ onBeforeUnmount(() => {
           v-if="focused && focusedAlbum"
           :tracks="focusedAlbum.tracks"
           :album-artist="focusedAlbum.artist"
-          :mode="cdMode"
           :current-track-id="playback.state.currentTrackId"
           :is-playing="playback.state.isPlaying"
           @play="playCdTrack"
-          @mode="cycleMode"
         />
         <p v-if="playback.state.error" class="cd-playback-error" role="alert">
           {{ playback.state.error }}
@@ -646,13 +642,13 @@ onBeforeUnmount(() => {
   -webkit-app-region: no-drag;
 }
 .cd-page .cd-surface-switch button {
-  padding: 6px 0;
+  padding: 6px 8px;
   font-family: var(--cd-font-text);
   line-height: var(--cd-type-nav-line-height);
   font-size: var(--cd-type-nav-size);
   font-weight: 400;
   border: 0;
-  border-radius: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--cd-text-muted);
 }
@@ -660,8 +656,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--cd-text);
 }
-.cd-page .cd-surface-switch button[aria-pressed='true'] {
-  color: var(--cd-text);
+.cd-page .cd-surface-switch button[aria-pressed='true'],
+.cd-page .cd-surface-switch button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
 }
 .cd-surface-indicator {
   position: absolute;
@@ -670,7 +668,7 @@ onBeforeUnmount(() => {
   width: 0;
   height: 1px;
   border-radius: 999px;
-  background: var(--cd-text);
+  background: var(--auralis-selection-fg);
   pointer-events: none;
 }
 .cd-content {
@@ -889,13 +887,15 @@ onBeforeUnmount(() => {
   background: transparent;
   box-shadow: none;
 }
-.cd-page .cd-vibration-toggle[aria-pressed='true'] {
-  color: var(--cd-text);
-}
 .cd-page .cd-vibration-toggle:hover:not(:disabled) {
   color: var(--cd-text);
   background: transparent;
   box-shadow: none;
+}
+.cd-page .cd-vibration-toggle[aria-pressed='true'],
+.cd-page .cd-vibration-toggle[aria-pressed='true']:hover:not(:disabled) {
+  color: var(--auralis-selection-fg);
+  background: var(--auralis-selection-bg);
 }
 .cd-page .cd-vibration-toggle {
   position: absolute;

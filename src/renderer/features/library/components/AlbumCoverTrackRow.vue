@@ -224,6 +224,9 @@ function onKeyDown(event: KeyboardEvent): void {
   user-select: none;
   transform: translate(-50%, -50%);
 }
+.cover-track-row[aria-pressed='true']:not(.library-track-context-selected) .cover-track-bars {
+  color: var(--auralis-selection-fg);
+}
 
 .cover-track-row::before,
 .cover-track-row--disc-end::after {

@@ -357,11 +357,11 @@ watch(
 }
 .settings-select-option[aria-selected='true'] {
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
   font-weight: 600;
 }
 .settings-select-check {
-  color: var(--auralis-selection-indicator);
+  color: currentColor;
   flex-shrink: 0;
 }
 .settings-select-check.is-hidden {
@@ -371,7 +371,8 @@ watch(
   background: var(--auralis-control-hover-bg);
 }
 .settings-select-option.is-active[aria-selected='true'] {
-  background: var(--auralis-selection-hover-bg);
+  background: var(--auralis-selection-bg);
+  box-shadow: inset 0 0 0 2px var(--auralis-selection-fg);
 }
 .settings-select-option[aria-disabled='true'] {
   opacity: 0.45;

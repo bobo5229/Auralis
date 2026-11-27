@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TrackListItem } from '@shared/types/libraryScan'
-import { buildCdPlaybackPlan, getNextCdPlaybackMode, type CdPlaybackMode } from './cdPlaybackQueue'
+import { buildCdPlaybackQueue } from './cdPlaybackQueue'
 
 function createFakeTrack(id: number, title: string): TrackListItem {
   return {
@@ -26,75 +26,29 @@ function createFakeTrack(id: number, title: string): TrackListItem {
 }
 
 describe('cdPlaybackQueue', () => {
-  describe('getNextCdPlaybackMode', () => {
-    it('cycles through all 4 modes in order', () => {
-      expect(getNextCdPlaybackMode('catalog-sequential')).toBe('repeat-all')
-      expect(getNextCdPlaybackMode('repeat-all')).toBe('shuffle')
-      expect(getNextCdPlaybackMode('shuffle')).toBe('sequential')
-      expect(getNextCdPlaybackMode('sequential')).toBe('catalog-sequential')
-    })
+  const albumA = {
+    tracks: [createFakeTrack(1, 'A1'), createFakeTrack(2, 'A2')],
+  }
+  const albumB = {
+    tracks: [createFakeTrack(3, 'B1'), createFakeTrack(4, 'B2'), createFakeTrack(5, 'B3')],
+  }
+  const albumC = {
+    tracks: [createFakeTrack(6, 'C1')],
+  }
+  const albums = [albumA, albumB, albumC]
 
-    it('defaults to catalog-sequential for unknown mode', () => {
-      expect(getNextCdPlaybackMode('unknown' as CdPlaybackMode)).toBe('catalog-sequential')
-    })
+  it('returns null if track does not belong to any album', () => {
+    const queue = buildCdPlaybackQueue(albums, 999)
+    expect(queue).toBeNull()
   })
 
-  describe('buildCdPlaybackPlan', () => {
-    const albumA = {
-      tracks: [createFakeTrack(1, 'A1'), createFakeTrack(2, 'A2')],
-    }
-    const albumB = {
-      tracks: [createFakeTrack(3, 'B1'), createFakeTrack(4, 'B2'), createFakeTrack(5, 'B3')],
-    }
-    const albumC = {
-      tracks: [createFakeTrack(6, 'C1')],
-    }
-    const albums = [albumA, albumB, albumC]
+  it('builds sequential queue from starting album to end of catalog', () => {
+    const queue = buildCdPlaybackQueue(albums, 4)
+    expect(queue?.map((t) => t.id)).toEqual([3, 4, 5, 6])
+  })
 
-    it('returns null if track does not belong to any album', () => {
-      const plan = buildCdPlaybackPlan(albums, 999, 'catalog-sequential')
-      expect(plan).toBeNull()
-    })
-
-    it('builds catalog-sequential plan from starting album to end of catalog', () => {
-      const plan = buildCdPlaybackPlan(albums, 4, 'catalog-sequential')
-      expect(plan).not.toBeNull()
-      expect(plan!.playbackMode).toBe('sequential')
-      expect(plan!.queue.map((t) => t.id)).toEqual([3, 4, 5, 6])
-      expect(plan!.shufflePool).toBeUndefined()
-      expect(plan!.shuffleCycle).toBeUndefined()
-    })
-
-    it('builds catalog-sequential plan for the last album', () => {
-      const plan = buildCdPlaybackPlan(albums, 6, 'catalog-sequential')
-      expect(plan).not.toBeNull()
-      expect(plan!.playbackMode).toBe('sequential')
-      expect(plan!.queue.map((t) => t.id)).toEqual([6])
-    })
-
-    it('builds repeat-all plan limited to current album', () => {
-      const plan = buildCdPlaybackPlan(albums, 4, 'repeat-all')
-      expect(plan).not.toBeNull()
-      expect(plan!.playbackMode).toBe('repeat-all')
-      expect(plan!.queue.map((t) => t.id)).toEqual([3, 4, 5])
-      expect(plan!.shufflePool).toBeUndefined()
-    })
-
-    it('builds sequential plan limited to current album', () => {
-      const plan = buildCdPlaybackPlan(albums, 4, 'sequential')
-      expect(plan).not.toBeNull()
-      expect(plan!.playbackMode).toBe('sequential')
-      expect(plan!.queue.map((t) => t.id)).toEqual([3, 4, 5])
-      expect(plan!.shufflePool).toBeUndefined()
-    })
-
-    it('builds shuffle plan with album tracks as shuffle pool', () => {
-      const plan = buildCdPlaybackPlan(albums, 4, 'shuffle')
-      expect(plan).not.toBeNull()
-      expect(plan!.playbackMode).toBe('shuffle')
-      expect(plan!.queue.map((t) => t.id)).toEqual([3, 4, 5])
-      expect(plan!.shufflePool?.map((t) => t.id)).toEqual([3, 4, 5])
-      expect(plan!.shuffleCycle).toBe(true)
-    })
+  it('builds sequential queue for the last album', () => {
+    const queue = buildCdPlaybackQueue(albums, 6)
+    expect(queue?.map((t) => t.id)).toEqual([6])
   })
 })

@@ -59,10 +59,6 @@ const emit = defineEmits<{ select: [index: number] }>()
   line-height: 1;
   cursor: pointer;
 }
-.main-artist-index .artist-index-letter--current:not(:disabled) {
-  color: var(--auralis-theme-accent);
-  font-weight: 700;
-}
 .main-artist-index button:disabled {
   opacity: 0.35;
   cursor: default;
@@ -70,9 +66,17 @@ const emit = defineEmits<{ select: [index: number] }>()
 .main-artist-index button:hover:not(:disabled) {
   color: var(--auralis-theme-accent);
 }
+.main-artist-index .artist-index-letter--current:not(:disabled) {
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
+  font-weight: 700;
+}
 .main-artist-index button:focus-visible {
   outline: 2px solid var(--auralis-theme-accent);
   outline-offset: -2px;
+}
+.main-artist-index .artist-index-letter--current:focus-visible {
+  outline-color: var(--auralis-selection-fg);
 }
 .artist-index-scroll {
   margin-right: 28px;

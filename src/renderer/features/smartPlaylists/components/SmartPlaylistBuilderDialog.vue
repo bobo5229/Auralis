@@ -625,8 +625,7 @@ onBeforeUnmount(() => {
 
 .switch button[aria-pressed='true'] {
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
-  box-shadow: inset 0 -2px var(--auralis-selection-indicator);
+  color: var(--auralis-selection-fg);
   font-weight: 600;
 }
 
@@ -693,7 +692,7 @@ onBeforeUnmount(() => {
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
 }
 
 .badge.empty {
@@ -732,7 +731,7 @@ onBeforeUnmount(() => {
   padding: 3px 6px;
   border-radius: 6px;
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
   font-size: var(--auralis-type-caption-size);
   line-height: var(--auralis-type-caption-line-height);
   font-weight: 500;
@@ -740,7 +739,7 @@ onBeforeUnmount(() => {
 }
 
 .chip:hover:not(:disabled) {
-  background: var(--auralis-control-hover-bg);
+  text-decoration: underline;
 }
 
 .chip > span:first-child {
@@ -754,7 +753,7 @@ onBeforeUnmount(() => {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-  color: var(--auralis-text-muted);
+  color: currentColor;
 }
 
 .clear-group,
@@ -877,9 +876,11 @@ onBeforeUnmount(() => {
   color: var(--auralis-text);
 }
 
-.choice:has(:checked) {
+.choice:has(:checked),
+.choice:hover:has(input:checked:enabled),
+.choice:focus-within:has(:checked) {
   background: var(--auralis-selection-bg);
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
 }
 
 .choice:has(input:disabled) {
@@ -900,6 +901,9 @@ onBeforeUnmount(() => {
   line-height: var(--auralis-type-caption-line-height);
   font-variant-numeric: tabular-nums;
 }
+.choice:has(:checked) small {
+  color: inherit;
+}
 
 .choice input {
   appearance: none;
@@ -916,16 +920,16 @@ onBeforeUnmount(() => {
 }
 
 .choice input:checked {
-  border-color: var(--auralis-control-primary-bg);
-  background: var(--auralis-control-primary-bg);
+  border-color: var(--auralis-selection-fg);
+  background: var(--auralis-selection-fg);
 }
 
 .choice input:checked::after {
   content: '';
   width: 7px;
   height: 4px;
-  border-left: 1.5px solid var(--auralis-control-primary-text);
-  border-bottom: 1.5px solid var(--auralis-control-primary-text);
+  border-left: 1.5px solid var(--auralis-selection-bg);
+  border-bottom: 1.5px solid var(--auralis-selection-bg);
   transform: translateY(-1px) rotate(-45deg);
 }
 

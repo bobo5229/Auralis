@@ -4,36 +4,19 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { auralis } from '@renderer/shared/ipc/client'
 import AnnualHeatmap from '../components/AnnualHeatmap.vue'
-import ArchiveDayAlbums from '../components/ArchiveDayAlbums.vue'
 import { useAnnualPlayCounts } from '../composables/useAnnualPlayCounts'
-import { useDayTopAlbums } from '../composables/useDayTopAlbums'
-import { usePinnedArchiveDay } from '../composables/usePinnedArchiveDay'
 import { resolveArchiveYear } from '../utils/archiveYear'
 
 const { t } = useI18n()
 const route = useRoute()
 const year = ref(resolveArchiveYear(route.query.year))
 watch(
-  () => [route.query.year, route.query.date] as const,
-  ([value]) => {
+  () => route.query.year,
+  (value) => {
     year.value = resolveArchiveYear(value)
   },
 )
-const { days, isLoading, hasError, settledYear } = useAnnualPlayCounts(
-  year,
-  auralis.archive,
-  auralis.library,
-)
-const { date: pinnedDate, pin: pinDay } = usePinnedArchiveDay(days, year, () => route.query.date)
-const readyPinnedDate = computed(() => (settledYear.value === year.value ? pinnedDate.value : null))
-const {
-  albums: pinnedAlbums,
-  isLoading: pinnedAlbumsLoading,
-  hasError: pinnedAlbumsError,
-  refresh: refreshPinnedAlbums,
-} = useDayTopAlbums(readyPinnedDate, auralis.archive, auralis.library, () =>
-  days.value.find((day) => day.date === pinnedDate.value),
-)
+const { days, isLoading, hasError } = useAnnualPlayCounts(year, auralis.archive, auralis.library)
 
 function changeYear(step: number) {
   // Keep navigation within the existing archive query's supported calendar range.
@@ -53,19 +36,9 @@ const statusMessage = computed(() => {
       <AnnualHeatmap
         :year="year"
         :days="days"
-        :pinned-date="pinnedDate"
         :aria-busy="isLoading"
         @previous-year="changeYear(-1)"
         @next-year="changeYear(1)"
-        @pin-date="pinDay"
-      />
-      <ArchiveDayAlbums
-        v-if="readyPinnedDate"
-        :date="readyPinnedDate"
-        :albums="pinnedAlbums"
-        :loading="pinnedAlbumsLoading"
-        :failed="pinnedAlbumsError"
-        @retry="refreshPinnedAlbums"
       />
       <p v-if="statusMessage" class="archive-status auralis-type-caption" role="status">
         {{ statusMessage }}

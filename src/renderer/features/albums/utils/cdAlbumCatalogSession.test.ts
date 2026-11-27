@@ -3,7 +3,7 @@ import type { AuralisApi } from '@shared/ipc/api'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { createLibraryCatalogViewIndex } from '@renderer/features/library/utils/libraryCatalogViewIndex'
 import { createCdAlbumCatalogSession } from './cdAlbumCatalogSession'
-import { buildCdPlaybackPlan } from './cdPlaybackQueue'
+import { buildCdPlaybackQueue } from './cdPlaybackQueue'
 
 type CatalogLibrary = Pick<AuralisApi['library'], 'getTracks' | 'onChanged'>
 
@@ -58,8 +58,8 @@ describe('CD album catalog session', () => {
     expect(albums.slice(0, 3).map((item) => item.title)).toEqual(['Zeta', 'Alpha', 'No date'])
     expect(albums[0].tracks.map((item) => item.id)).toEqual([4, 3, 1, 5])
 
-    const plan = buildCdPlaybackPlan(albums, albums[0].tracks[0].id, 'catalog-sequential')
-    expect(plan?.queue.map((item) => item.id)).toEqual(
+    const queue = buildCdPlaybackQueue(albums, albums[0].tracks[0].id)
+    expect(queue?.map((item) => item.id)).toEqual(
       songsGroups.flatMap((item) => item.tracks.map((song) => song.id)),
     )
     session.clear()

@@ -12,7 +12,7 @@ on accounts, streaming services, recommendations, or cloud storage.
 - Read-only metadata, artwork, and lyrics extraction, with manual refresh and external file synchronization
 - Track, album, playlist, and smart-playlist browsing
 - Local playback, queue management, listening statistics, and gapless playback support
-- Listening archive with a yearly playback activity heatmap and date-specific albums.
+- Listening archive with a yearly heatmap showing daily play counts and listening time.
   Playback statistics can be reset.
 - In-app and fullscreen player experiences
 - Simplified Chinese and English UI, with separate simplified/traditional text display for songs and lyrics

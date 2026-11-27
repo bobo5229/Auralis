@@ -2,18 +2,16 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TrackListItem } from '@shared/types/libraryScan'
-import type { CdPlaybackMode } from '../utils/cdPlaybackQueue'
 import { formatArtist, splitArtistValues } from '@renderer/shared/media/formatArtist'
 import PlayingIndicator from '@renderer/features/appearance/components/PlayingIndicator.vue'
 
 const props = defineProps<{
   tracks: readonly TrackListItem[]
   albumArtist: string
-  mode: CdPlaybackMode
   currentTrackId: number | null
   isPlaying: boolean
 }>()
-const emit = defineEmits<{ play: [id: number]; mode: [] }>()
+const emit = defineEmits<{ play: [id: number] }>()
 const { t } = useI18n()
 const scrollRef = ref<HTMLElement | null>(null)
 const hasMultipleDiscs = computed(
@@ -51,22 +49,6 @@ watch(
   <div class="cd-track-panel">
     <div class="cd-track-heading">
       <h2>{{ t('albums.cd.tracks') }}</h2>
-      <button type="button" class="cd-mode" @click="emit('mode')">
-        <span class="cd-mode-label">{{ t(`albums.cd.modes.${mode}`) }}</span>
-        <span
-          class="cd-mode-icon"
-          :class="
-            mode === 'catalog-sequential'
-              ? 'i-lucide-disc-3'
-              : mode === 'shuffle'
-                ? 'i-lucide-shuffle'
-                : mode === 'sequential'
-                  ? 'i-lucide-arrow-right'
-                  : 'i-lucide-repeat'
-          "
-          aria-hidden="true"
-        ></span>
-      </button>
     </div>
     <div ref="scrollRef" class="cd-track-scroll" tabindex="0" :aria-label="t('albums.cd.tracks')">
       <template v-for="row in rows" :key="row.track.id">
@@ -77,7 +59,8 @@ watch(
           type="button"
           class="cd-track"
           :aria-current="row.track.id === currentTrackId ? 'true' : undefined"
-          @click="emit('play', row.track.id)"
+          @click="$event.detail === 0 && emit('play', row.track.id)"
+          @dblclick="emit('play', row.track.id)"
         >
           <span class="cd-track-index">
             <span
@@ -142,10 +125,6 @@ button:focus-visible {
 }
 .cd-track-heading {
   flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--cd-border-strong, #8e8e88);
 }
@@ -153,31 +132,6 @@ h2 {
   margin: 0;
   font: var(--cd-type-weight) var(--cd-type-section-size)/var(--cd-type-section-line-height)
     var(--cd-font-display);
-}
-.cd-track-panel .cd-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0 4px 8px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--cd-text-muted, #62625b);
-  font: var(--cd-type-weight) var(--cd-type-mode-size)/var(--cd-type-mode-line-height)
-    var(--cd-font-text);
-}
-.cd-mode-label {
-  display: block;
-  line-height: var(--cd-type-mode-line-height);
-}
-.cd-mode-icon {
-  display: block;
-  flex: 0 0 16px;
-}
-.cd-track-panel .cd-mode:hover {
-  background: transparent;
-  box-shadow: none;
-  color: var(--cd-text, #292929);
 }
 .cd-track-scroll {
   flex: 0 1 auto;
@@ -279,9 +233,6 @@ h2 {
   color: var(--cd-text-subtle, #64645d);
 }
 @media (max-width: 800px) {
-  .cd-track-heading {
-    flex-wrap: wrap;
-  }
   .cd-track-panel .cd-track {
     gap: 5px;
     grid-template-columns: 20px minmax(0, 1fr);

@@ -1,26 +1,20 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, type Ref } from 'vue'
 import type { PlaybackPublicApi } from '@renderer/features/playback/composables/usePlayback'
 import type { CdAlbumInfo } from '../types/cdAlbumInfo'
-import {
-  buildCdPlaybackPlan,
-  getNextCdPlaybackMode,
-  type CdPlaybackMode,
-} from '../utils/cdPlaybackQueue'
+import { buildCdPlaybackQueue } from '../utils/cdPlaybackQueue'
 
 interface Options {
   albums: Readonly<Ref<CdAlbumInfo[]>>
   focusedAlbum: Readonly<Ref<CdAlbumInfo | null>>
-  playback: Pick<
-    PlaybackPublicApi,
-    'queueSession' | 'playTrackFromQueue' | 'replaceCurrentPlaybackQueue' | 'togglePlayPause'
-  > & { state: Pick<PlaybackPublicApi['state'], 'currentTrackId' | 'queue'> }
+  playback: Pick<PlaybackPublicApi, 'playTrackFromQueue' | 'togglePlayPause'> & {
+    state: Pick<PlaybackPublicApi['state'], 'currentTrackId'>
+  }
   isUnavailable: () => boolean
 }
 
 /** Translates CD-room actions into the shared player's explicit queue operations. */
 export function useCdPlaybackSession(options: Options) {
   const { albums, focusedAlbum, playback } = options
-  const cdMode = ref<CdPlaybackMode>('catalog-sequential')
   const browsingPlaybackAlbumIndex = computed(() => {
     const trackId = playback.state.currentTrackId
     if (trackId === null) return -1
@@ -35,32 +29,12 @@ export function useCdPlaybackSession(options: Options) {
 
   function playCdTrack(id: number): void {
     if (!focusedAlbum.value?.tracks.some((track) => track.id === id)) return
-    const plan = buildCdPlaybackPlan(albums.value, id, cdMode.value)
-    if (!plan) return
-    void playback.playTrackFromQueue(plan.queue, id, {
+    const queue = buildCdPlaybackQueue(albums.value, id)
+    if (!queue) return
+    void playback.playTrackFromQueue(queue, id, {
       source: 'cd',
-      shufflePool: plan.shufflePool,
-      shuffleCycle: plan.shuffleCycle,
-      playbackMode: plan.playbackMode,
+      playbackMode: 'sequential',
       replaceHistory: true,
-    })
-  }
-
-  function cycleMode(): void {
-    cdMode.value = getNextCdPlaybackMode(cdMode.value)
-    const currentTrackId = playback.state.currentTrackId
-    const session = playback.queueSession.value
-    if (currentTrackId === null || session?.source !== 'cd') return
-    const plan = buildCdPlaybackPlan(albums.value, currentTrackId, cdMode.value)
-    if (!plan) return
-    playback.replaceCurrentPlaybackQueue({
-      expectedSessionId: session.id,
-      expectedTrackId: currentTrackId,
-      expectedQueueTrackIds: playback.state.queue.map((track) => track.id),
-      queue: plan.queue,
-      playbackMode: plan.playbackMode,
-      shufflePool: plan.shufflePool,
-      shuffleCycle: plan.shuffleCycle,
     })
   }
 
@@ -71,11 +45,9 @@ export function useCdPlaybackSession(options: Options) {
   }
 
   return {
-    cdMode,
     browsingPlaybackAlbumIndex,
     ringTrackMatches,
     playCdTrack,
-    cycleMode,
     toggleCdPlayback,
   }
 }

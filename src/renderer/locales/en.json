@@ -456,12 +456,6 @@
         "smooth": "Smooth",
         "elastic": "Elastic"
       },
-      "modes": {
-        "catalog-sequential": "Play through library",
-        "repeat-all": "Repeat album",
-        "shuffle": "Shuffle and repeat",
-        "sequential": "Play in order"
-      },
       "information": "Album information",
       "trackCount": "{count} tracks | {count} track | {count} tracks",
       "artist": "Album artist",
@@ -633,14 +627,7 @@
     "less": "Less",
     "more": "More",
     "intensityLegend": "Smaller, fainter dots indicate fewer plays; larger, stronger dots indicate more plays",
-    "daySummary": "{count} plays · {minutes} min | {count} play · {minutes} min | {count} plays · {minutes} min",
-    "dayAlbumsTitle": "Albums of the day",
-    "albumPreview": "Rank {rank}, {album}, {artist}, expand cover",
-    "dayAlbumsNoDate": "Choose a date",
-    "dayAlbumsEmpty": "No albums played on this day",
-    "dayAlbumsLoadError": "Could not load album data.",
-    "retry": "Retry",
-    "unknownArtist": "Unknown artist"
+    "daySummary": "{count} plays · {minutes} min | {count} play · {minutes} min | {count} plays · {minutes} min"
   },
   "smartBuilder": {
     "title": "New smart playlist",

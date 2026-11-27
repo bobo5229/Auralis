@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-dialog-nav button.is-active {
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
   background: var(--auralis-selection-bg);
   font-weight: 600;
 }
@@ -201,6 +201,9 @@ onBeforeUnmount(() => {
 .settings-dialog-nav button:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: -2px;
+}
+.settings-dialog-nav button.is-active:focus-visible {
+  outline-color: var(--auralis-selection-fg);
 }
 
 .settings-dialog-nav button span:first-child {

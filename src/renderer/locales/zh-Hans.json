@@ -456,12 +456,6 @@
         "smooth": "柔和起伏",
         "elastic": "弹性回落"
       },
-      "modes": {
-        "catalog-sequential": "全库顺序",
-        "repeat-all": "专辑循环",
-        "shuffle": "随机循环",
-        "sequential": "顺序播放"
-      },
       "information": "专辑资料",
       "trackCount": "{count} 首",
       "artist": "Album Artist",
@@ -633,14 +627,7 @@
     "less": "少",
     "more": "多",
     "intensityLegend": "圆点由小至大、由淡至深表示播放次数由少至多",
-    "daySummary": "{count} 次 · {minutes} 分钟",
-    "dayAlbumsTitle": "当日专辑",
-    "albumPreview": "第 {rank} 名，{album}，{artist}，展开封面",
-    "dayAlbumsNoDate": "选择一个日期",
-    "dayAlbumsEmpty": "当日暂无专辑播放记录",
-    "dayAlbumsLoadError": "专辑数据加载失败。",
-    "retry": "重试",
-    "unknownArtist": "未知艺术家"
+    "daySummary": "{count} 次 · {minutes} 分钟"
   },
   "smartBuilder": {
     "title": "新建智能歌单",

@@ -125,6 +125,7 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
 }
 .search-song.is-selected {
   background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
 }
 .search-song.is-selected:hover {
   background: var(--auralis-selection-hover-bg);
@@ -238,5 +239,20 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
 .search-song-album:hover {
   color: var(--auralis-text-muted);
   text-decoration: underline;
+}
+.search-song.is-selected
+  :is(
+    strong,
+    .search-song-caption,
+    .search-song-duration,
+    .search-song-album,
+    .search-song-check,
+    .search-song-placeholder > span
+  ) {
+  color: var(--auralis-selection-fg);
+}
+.search-song.is-selected button:focus-visible {
+  outline-color: var(--auralis-selection-fg);
+  outline-offset: -2px;
 }
 </style>

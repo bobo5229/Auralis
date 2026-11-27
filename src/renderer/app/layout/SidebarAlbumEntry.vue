@@ -190,22 +190,22 @@ onBeforeUnmount(() => {
   height: 16px;
 }
 
-.is-active > .sidebar-cd-shortcut {
-  color: var(--auralis-text);
-}
-
 .sidebar-cd-shortcut:hover {
   background: color-mix(in srgb, currentColor 12%, transparent);
   color: var(--auralis-text);
 }
 
+.is-active > .sidebar-cd-shortcut,
 .is-active > .sidebar-cd-shortcut:hover {
-  color: var(--auralis-text);
+  color: var(--auralis-selection-fg);
 }
 
 .sidebar-cd-shortcut:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: 1px;
+}
+.is-active > .sidebar-cd-shortcut:focus-visible {
+  outline-color: var(--auralis-selection-fg);
 }
 
 .sidebar-album-context-menu .library-context-menu-item {

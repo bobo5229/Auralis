@@ -55,6 +55,7 @@ describe('light accent color rules', () => {
       '#FFFFFF',
       '#000000',
       '#FF0000',
+      '#F16B52',
       '#00FF00',
       '#0000FF',
       '#FFFF80',

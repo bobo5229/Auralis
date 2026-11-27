@@ -28,7 +28,6 @@ function mount() {
       (id) => ({ id, title: `Track ${id}`, artist: 'Artist', trackNo: id }) as TrackListItem,
     ),
     albumArtist: 'Artist',
-    mode: 'sequential' as const,
     currentTrackId: 1 as number | null,
     isPlaying: true,
   })
@@ -39,7 +38,7 @@ function mount() {
   app.mount(root)
   unmount = () => app.unmount()
   const rows = () => root.querySelectorAll('.cd-track')
-  return { props, rows, play }
+  return { props, rows, play, root }
 }
 
 describe('CD playing track rows', () => {
@@ -61,12 +60,25 @@ describe('CD playing track rows', () => {
     expect(view.play).not.toHaveBeenCalled()
   })
 
-  it('shows no local marker for a track from another album and preserves click-to-play', async () => {
+  it('plays once on double-click and leaves single pointer clicks silent', async () => {
     const view = mount()
     view.props.currentTrackId = 99
     await nextTick()
+    expect(view.root.querySelector('.cd-track-heading')?.querySelector('button')).toBeNull()
     expect(view.rows().every((row) => row.props['aria-current'] === undefined)).toBe(true)
-    ;(view.rows()[1].props.onClick as () => void)()
+    const song = view.rows()[1]
+    const click = song.props.onClick as (event: { detail: number }) => void
+    click({ detail: 1 })
+    click({ detail: 2 })
+    expect(view.play).not.toHaveBeenCalled()
+    ;(song.props.onDblclick as () => void)()
+    expect(view.play).toHaveBeenCalledExactlyOnceWith(2)
+  })
+
+  it('plays on keyboard or assistive technology activation of the row button', () => {
+    const view = mount()
+    const click = view.rows()[1].props.onClick as (event: { detail: number }) => void
+    click({ detail: 0 })
     expect(view.play).toHaveBeenCalledExactlyOnceWith(2)
   })
 })

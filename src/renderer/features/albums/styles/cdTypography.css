@@ -152,8 +152,6 @@
   --cd-type-count-line-height: normal;
   --cd-type-section-size: 20px;
   --cd-type-section-line-height: 1.25;
-  --cd-type-mode-size: 11px;
-  --cd-type-mode-line-height: 16px;
   /* Track titles use the existing EB Garamond display family at a larger reading size. */
   --cd-type-track-size: 18px;
   --cd-type-track-line-height: var(--cd-type-body-line-height);

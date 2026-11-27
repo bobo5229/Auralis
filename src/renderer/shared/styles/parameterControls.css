@@ -149,9 +149,9 @@
 }
 
 :is(.settings-surface, .settings-controls) .settings-segmented-option.is-selected {
-  color: var(--auralis-text);
-  background: color-mix(in srgb, var(--auralis-text) 13%, var(--auralis-context-menu-bg));
-  border: 0.5px solid color-mix(in srgb, var(--auralis-text) 24%, transparent);
+  color: var(--auralis-selection-fg);
+  background: var(--auralis-selection-bg);
+  border: 0.5px solid transparent;
   box-shadow:
     0 0.5px 1px rgba(0, 0, 0, 0.4),
     0 1px 4px rgba(0, 0, 0, 0.4);
@@ -160,8 +160,6 @@
 [data-theme='light']
   :is(.settings-surface, .settings-controls)
   .settings-segmented-option.is-selected {
-  background: #ffffff;
-  border-color: color-mix(in srgb, var(--auralis-text) 18%, transparent);
   box-shadow:
     0 0.5px 1px rgba(0, 0, 0, 0.12),
     0 1px 4px rgba(0, 0, 0, 0.16);
@@ -211,8 +209,8 @@
 }
 
 :is(.settings-surface, .settings-controls) .settings-switch.is-enabled {
-  border-color: color-mix(in srgb, var(--auralis-sidebar-active-indicator) 70%, transparent);
-  background: var(--auralis-sidebar-active-indicator);
+  border-color: var(--auralis-selection-bg);
+  background: var(--auralis-selection-bg);
 }
 
 :is(.settings-surface, .settings-controls) .settings-switch-thumb {
@@ -236,7 +234,7 @@
 
 :is(.settings-surface, .settings-controls) .settings-switch.is-enabled .settings-switch-thumb {
   transform: translateX(16px);
-  background: #ffffff;
+  background: var(--auralis-selection-fg);
 }
 
 :is(.settings-surface, .settings-controls) .settings-row > .settings-range-control {

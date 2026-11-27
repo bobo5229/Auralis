@@ -12,7 +12,6 @@ export function useAnnualPlayCounts(
   const days = shallowRef<DailyPlayCount[]>([])
   const isLoading = ref(true)
   const hasError = ref(false)
-  const settledYear = ref<number | null>(null)
   let revision = 0
   let disposed = false
 
@@ -49,7 +48,6 @@ export function useAnnualPlayCounts(
     } finally {
       if (!disposed && revision === requestRevision) {
         isLoading.value = false
-        settledYear.value = targetYear
       }
     }
   }
@@ -69,12 +67,11 @@ export function useAnnualPlayCounts(
   watch(
     () => toValue(year),
     () => {
-      settledYear.value = null
       days.value = []
       void refresh()
     },
     { immediate: true, flush: 'sync' },
   )
 
-  return { days, isLoading, hasError, settledYear }
+  return { days, isLoading, hasError }
 }

@@ -80,9 +80,12 @@ async function selectRange(value: string): Promise<void> {
   await updateRange(value)
   await nextTick()
   if (
-    restoreFocus && route.name === 'recent-added' && rangeControl.value === control &&
+    restoreFocus &&
+    route.name === 'recent-added' &&
+    rangeControl.value === control &&
     document.activeElement === document.body
-  ) control?.focus({ preventScroll: true })
+  )
+    control?.focus({ preventScroll: true })
 }
 const rangeInput = ref<HTMLInputElement | null>(null)
 watch(editing, async (value) => {
@@ -686,10 +689,13 @@ h1 {
   font-size: var(--auralis-type-control-size);
   line-height: var(--auralis-type-control-line-height);
 }
-.journal-toolbar :deep(.settings-segmented-option:hover),
-.journal-toolbar :deep(.settings-segmented-option.is-selected) {
+.journal-toolbar :deep(.settings-segmented-option:hover) {
   background: var(--auralis-control-hover-bg);
   color: var(--auralis-text);
+}
+.journal-toolbar :deep(.settings-segmented-option.is-selected) {
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
 }
 .journal-toolbar :deep(button:focus-visible) {
   outline: 2px solid var(--auralis-focus-ring);
@@ -755,10 +761,13 @@ button:focus-visible {
   font-size: var(--auralis-type-caption-size);
   line-height: var(--auralis-type-caption-line-height);
 }
-.journal-date-nav button[aria-current],
 .journal-date-nav button:hover {
   background: var(--auralis-control-hover-bg);
   color: var(--auralis-text);
+}
+.journal-date-nav button[aria-current] {
+  background: var(--auralis-selection-bg);
+  color: var(--auralis-selection-fg);
 }
 .journal-pagination {
   display: flex;
