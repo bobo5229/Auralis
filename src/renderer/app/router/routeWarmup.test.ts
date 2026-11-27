@@ -36,20 +36,6 @@ class MockIdleScheduler implements IdleScheduler {
 }
 
 describe('routeWarmup', () => {
-  it('schedules resource preparation only after a successful route load', async () => {
-    const prepare = vi.fn()
-    const loadRoute = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('load failed'))
-      .mockResolvedValue({ default: {} })
-    const coordinator = createRouteWarmupCoordinator({ loadRoute, onRouteWarmed: prepare })
-    await coordinator.prefetchRouteOnIntent('archive')
-    expect(prepare).not.toHaveBeenCalled()
-    await coordinator.prefetchRouteOnIntent('archive')
-    await coordinator.prefetchRouteOnIntent('archive')
-    expect(prepare).toHaveBeenCalledExactlyOnceWith('archive')
-  })
-
   it('prefetches the library route on intent and marks it as warmed', async () => {
     const loadMock = vi.fn().mockResolvedValue({ default: {} })
     const coordinator = createRouteWarmupCoordinator({

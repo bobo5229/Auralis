@@ -192,9 +192,6 @@ html[data-theme-transition] .library-flat-track-header {
   --auralis-window-chrome-bg: var(--auralis-bg);
   --auralis-window-chrome-border: var(--auralis-border-strong);
 
-  /* Warm white for the annual summary caption in either application theme. */
-  --auralis-archive-summary-text: #f5f2ec;
-
   /* Player slider tokens */
   /* Fullscreen sliders use a neutral fill on their immersive dark surface. */
   --auralis-fullscreen-slider-fill: #e1e1e1;

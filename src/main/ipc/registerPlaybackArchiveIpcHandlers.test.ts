@@ -5,7 +5,6 @@ import { ipcChannels } from '@shared/ipc/channels'
 import { IpcPayloadValidationError } from './ipcPayloadValidation'
 import { createValidatedIpcRegistrar, IpcInvokeSourceError } from './validatedIpcRegistrar'
 import { registerPlaybackArchiveIpcHandlers } from './registerPlaybackArchiveIpcHandlers'
-import { buildAnnualSummary } from '../services/annualSummary'
 
 type RawInvokeHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 
@@ -25,7 +24,6 @@ function createFixture(trusted = true) {
     { date: '2026-10-08', playCount: 12, durationSeconds: 1800 },
   ])
   const getDayTopTracks = vi.fn(() => [])
-  const getAnnualSummary = vi.fn(() => buildAnnualSummary(2026, [], []))
   const getDayTopAlbums = vi.fn(() => [])
   const notifyLibraryChanged = vi.fn()
   const handlers = new Map<string, RawInvokeHandler>()
@@ -43,7 +41,6 @@ function createFixture(trusted = true) {
     playStatsService: {
       recordEffectivePlay,
       getAnnualPlayCounts,
-      getAnnualSummary,
       getDayTopTracks,
       getDayTopAlbums,
       resetAll,
@@ -61,7 +58,6 @@ function createFixture(trusted = true) {
     handlers,
     recordEffectivePlay,
     getAnnualPlayCounts,
-    getAnnualSummary,
     getDayTopTracks,
     getDayTopAlbums,
     resetAll,
@@ -105,14 +101,12 @@ describe('playback statistics and annual archive IPC', () => {
     const { handlers } = createFixture()
     expect(Object.values(ipcChannels.archive)).toEqual([
       'archive:get-annual-play-counts',
-      'archive:get-annual-summary',
       'archive:get-day-top-tracks',
       'archive:get-day-top-albums',
       'archive:reset-play-stats',
     ])
     expect([...handlers.keys()].filter((key) => key.startsWith('archive:'))).toEqual([
       'archive:get-annual-play-counts',
-      'archive:get-annual-summary',
       'archive:get-day-top-tracks',
       'archive:get-day-top-albums',
       'archive:reset-play-stats',
@@ -126,35 +120,6 @@ describe('playback statistics and annual archive IPC', () => {
     ])
     expect(getAnnualPlayCounts).toHaveBeenCalledExactlyOnceWith(2026)
     expect(notifyLibraryChanged).not.toHaveBeenCalled()
-  })
-
-  it('queries a read-only summary and rejects malformed years and untrusted senders', () => {
-    const f = createFixture()
-    expect(f.invoke(ipcChannels.archive.getAnnualSummary, { year: 2026 })).toMatchObject({
-      year: 2026,
-      playCount: 0,
-    })
-    expect(f.getAnnualSummary).toHaveBeenCalledExactlyOnceWith(2026)
-    for (const payload of [
-      undefined,
-      {},
-      { year: '2026' },
-      { year: 2026.5 },
-      { year: 1899 },
-      { year: 10000 },
-      { year: 2026, extra: true },
-    ]) {
-      expect(() => f.invoke(ipcChannels.archive.getAnnualSummary, payload)).toThrow(
-        IpcPayloadValidationError,
-      )
-    }
-    expect(f.getAnnualSummary).toHaveBeenCalledOnce()
-    expect(f.notifyLibraryChanged).not.toHaveBeenCalled()
-    const untrusted = createFixture(false)
-    expect(() => untrusted.invoke(ipcChannels.archive.getAnnualSummary, { year: 2026 })).toThrow(
-      IpcInvokeSourceError,
-    )
-    expect(untrusted.getAnnualSummary).not.toHaveBeenCalled()
   })
 
   it.each([

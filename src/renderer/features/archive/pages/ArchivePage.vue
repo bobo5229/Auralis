@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import { auralis } from '@renderer/shared/ipc/client'
 import AnnualHeatmap from '../components/AnnualHeatmap.vue'
 import ArchiveDayAlbums from '../components/ArchiveDayAlbums.vue'
-import ArchiveSeasonBanner from '../components/ArchiveSeasonBanner.vue'
 import { useAnnualPlayCounts } from '../composables/useAnnualPlayCounts'
 import { useDayTopAlbums } from '../composables/useDayTopAlbums'
 import { usePinnedArchiveDay } from '../composables/usePinnedArchiveDay'
@@ -51,7 +50,6 @@ const statusMessage = computed(() => {
 <template>
   <section class="archive-page" :aria-label="t('archive.title')">
     <div class="archive-calendar-section">
-      <ArchiveSeasonBanner :year="year" class="archive-seasons" />
       <AnnualHeatmap
         :year="year"
         :days="days"
@@ -93,10 +91,6 @@ const statusMessage = computed(() => {
   max-width: 1440px;
   min-width: 0;
   margin: 0 auto;
-}
-
-.archive-seasons {
-  margin: 0 2px 20px;
 }
 
 .archive-status {

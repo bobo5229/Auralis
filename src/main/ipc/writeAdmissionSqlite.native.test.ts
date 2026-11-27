@@ -96,11 +96,8 @@ it('queues effective play writes without blocking archive reads or touching reti
     })
     const annualCounts = () =>
       handlers.get(ipcChannels.archive.getAnnualPlayCounts)!(event, { year: 2026 })
-    const annualSummary = () =>
-      handlers.get(ipcChannels.archive.getAnnualSummary)!(event, { year: 2026 })
     const recent = () => smartPlaylists.getRecentPlayedTrackIds('2026-10-01', '2026-10-31')
     expect(annualCounts()).toEqual([expect.objectContaining({ playCount: 1 })])
-    expect(annualSummary()).toMatchObject({ playCount: 1 })
     expect(recent()).toEqual([2])
     expect(smartPlaylists.getMostListenedTrackIds()).toEqual([2])
     expect(playlistChanges).not.toHaveBeenCalled()
@@ -114,7 +111,10 @@ it('queues effective play writes without blocking archive reads or touching reti
     expect(playChanges).toHaveBeenCalledWith(
       expect.objectContaining({ reason: 'play-stats-updated' }),
     )
-    expect(annualSummary()).toMatchObject({ playCount: 2 })
+    expect(annualCounts()).toEqual([
+      expect.objectContaining({ date: '2026-10-26', playCount: 1 }),
+      expect.objectContaining({ date: '2026-10-28', playCount: 1 }),
+    ])
     expect(recent()).toEqual([1, 2])
     expect(smartPlaylists.getMostListenedTrackIds()).toEqual([1, 2])
     expect(readBadgeTables()).toEqual(badgeTables)
@@ -126,7 +126,6 @@ it('queues effective play writes without blocking archive reads or touching reti
       expect.objectContaining({ reason: 'play-stats-reset' }),
     )
     expect(annualCounts()).toEqual([])
-    expect(annualSummary()).toMatchObject({ playCount: 0 })
     expect(recent()).toEqual([])
     expect(smartPlaylists.getMostListenedTrackIds()).toEqual([])
     expect(readBadgeTables()).toEqual(badgeTables)

@@ -57,11 +57,11 @@ export const router = createRouter({
     },
     {
       path: '/archive/summary/:year(\\d{4})',
-      name: 'archive-annual-summary',
-      component: routeLoaders.archiveAnnualSummary,
-      props: (route) => ({ year: Number(route.params.year) }),
-      beforeEnter: (to) => (Number(to.params.year) >= 1900 ? true : { name: 'archive' }),
-      meta: { title: 'Year in Review' },
+      redirect: ({ params }) => ({
+        name: 'archive',
+        params: {},
+        query: Number(params.year) >= 1900 ? { year: String(params.year) } : {},
+      }),
     },
     {
       path: '/settings',

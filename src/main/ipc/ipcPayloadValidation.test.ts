@@ -114,8 +114,8 @@ describe('domain IPC payload validation coverage', () => {
     )
 
     expect(actualChannels).toEqual(expectedChannels)
-    expect(actualChannels).toHaveLength(68)
-    expect(kinds).toEqual({ void: 21, optional: 5, required: 42 })
+    expect(actualChannels).toHaveLength(67)
+    expect(kinds).toEqual({ void: 21, optional: 5, required: 41 })
   })
 
   it('enforces the declared void, optional, and required argument contracts', () => {

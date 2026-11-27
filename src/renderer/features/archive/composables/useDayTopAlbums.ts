@@ -68,7 +68,7 @@ export function useDayTopAlbums(
     }
     if (event.reason !== 'play-stats-reset') return
     // Reset is authoritative; discard cached data and any outstanding old read
-    // immediately. The annual summary drives the next relevant daily read.
+    // immediately. The calendar counts drive the next relevant daily read.
     revision++
     albums.value = []
     isLoading.value = false

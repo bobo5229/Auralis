@@ -1,14 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { DailyPlayCount, DailyTopAlbum, DailyTopTrack } from '@shared/types/listeningArchive'
 import { BaseRepository } from './baseRepository'
-import type { AnnualListeningRow } from '@shared/types/annualListening'
-
-/** Valid only for the synchronous duration of withAnnualListeningSnapshot. */
-export interface AnnualListeningSnapshot {
-  days: DailyPlayCount[]
-  rows: Iterable<AnnualListeningRow>
-  getDayTopAlbums(date: string): DailyTopAlbum[]
-}
 
 // Join each history source by the day's track IDs before combining them. Joining
 // both UNION views materializes the entire library display on every daily query.
@@ -134,48 +126,6 @@ export class PlayStatsRepository extends BaseRepository {
     `,
       )
       .all({ date }) as DailyTopTrack[]
-  }
-
-  withAnnualListeningSnapshot<T>(year: number, read: (snapshot: AnnualListeningSnapshot) => T): T {
-    // Keep the lazy history iterator and all supplementary queries in one read snapshot.
-    // Date predicates constrain both sources before joining display metadata.
-    return this.db.transaction(() => {
-      const rows = this.db
-        .prepare(
-          `
-        WITH history AS (
-          SELECT 'library' AS source, stats.track_id, stats.play_date, stats.play_count,
-                 stats.duration_seconds AS recorded_duration, display.title, display.artist,
-                 display.album, display.album_artist, display.artwork_cache_key,
-                 display.duration_seconds, display.availability = 'available' AS available
-          FROM daily_track_play_stats stats
-          JOIN library_track_display display ON display.id = stats.track_id
-          WHERE stats.play_date BETWEEN @start AND @end AND stats.play_count > 0
-          UNION ALL
-          SELECT 'removed', stats.track_id, stats.play_date, stats.play_count,
-                 stats.duration_seconds, display.title, display.artist, display.album,
-                 display.album_artist, display.artwork_cache_key, NULL, 0
-          FROM removed_daily_track_play_stats stats
-          JOIN removed_track_history display ON display.id = stats.track_id
-          WHERE stats.play_date BETWEEN @start AND @end AND stats.play_count > 0
-        )
-        SELECT source, track_id AS trackId, CAST(substr(play_date, 6, 2) AS INTEGER) AS month,
-               MIN(play_date) AS firstPlayedDate, title, artist, album, album_artist AS albumArtist,
-               artwork_cache_key AS artworkCacheKey, duration_seconds AS durationSeconds,
-               available, SUM(play_count) AS playCount, SUM(recorded_duration) AS recordedDuration
-        FROM history GROUP BY source, track_id, month ORDER BY source, track_id, month
-      `,
-        )
-        .iterate({
-          start: `${year}-01-01`,
-          end: `${year}-12-31`,
-        }) as IterableIterator<AnnualListeningRow>
-      return read({
-        days: this.getAnnualPlayCounts(year),
-        rows,
-        getDayTopAlbums: (date) => this.getDayTopAlbums(date),
-      })
-    })()
   }
 
   getDayTopAlbums(date: string): DailyTopAlbum[] {

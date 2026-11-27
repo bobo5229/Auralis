@@ -12,12 +12,7 @@ type PlaybackQueries = Pick<
 
 type PlayStatsOperations = Pick<
   PlayStatsService,
-  | 'recordEffectivePlay'
-  | 'getAnnualPlayCounts'
-  | 'getAnnualSummary'
-  | 'getDayTopTracks'
-  | 'getDayTopAlbums'
-  | 'resetAll'
+  'recordEffectivePlay' | 'getAnnualPlayCounts' | 'getDayTopTracks' | 'getDayTopAlbums' | 'resetAll'
 >
 
 export interface PlaybackArchiveIpcDependencies {
@@ -77,9 +72,6 @@ export function registerPlaybackArchiveIpcHandlers(
 
   registrar.handle(ipcChannels.archive.getAnnualPlayCounts, (_event, payload: { year: number }) =>
     playStatsService.getAnnualPlayCounts(payload.year),
-  )
-  registrar.handle(ipcChannels.archive.getAnnualSummary, (_event, payload: { year: number }) =>
-    playStatsService.getAnnualSummary(payload.year),
   )
 
   registrar.handle(ipcChannels.archive.getDayTopTracks, (_event, payload: { date: string }) =>

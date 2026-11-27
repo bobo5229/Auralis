@@ -25,8 +25,6 @@ export const rawRouteLoaders = {
   cdAlbums: () => import('@renderer/features/albums/pages/CdAlbumsPage.vue'),
   albumDetail: () => import('@renderer/features/albums/pages/AlbumDetailPage.vue'),
   archive: () => import('@renderer/features/archive/pages/ArchivePage.vue'),
-  archiveAnnualSummary: () =>
-    import('@renderer/features/archive/pages/ArchiveAnnualSummaryPage.vue'),
 } as const satisfies Record<string, RouteComponentLoader>
 
 export function createRouteLoaderRegistry(
@@ -62,7 +60,6 @@ export function createRouteLoaderRegistry(
     cdAlbums: () => getOrLoad('cdAlbums', loaders.cdAlbums),
     albumDetail: () => getOrLoad('albumDetail', loaders.albumDetail),
     archive: () => getOrLoad('archive', loaders.archive),
-    archiveAnnualSummary: () => getOrLoad('archiveAnnualSummary', loaders.archiveAnnualSummary),
   }
 
   const warmableRouteMap: Record<WarmableRouteName, RouteComponentLoader> = {

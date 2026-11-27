@@ -34,7 +34,6 @@ describe('IPC write admission', () => {
       playStatsService: {
         recordEffectivePlay: record,
         getAnnualPlayCounts: () => counts,
-        getAnnualSummary: vi.fn(),
         getDayTopTracks: vi.fn(),
         getDayTopAlbums: vi.fn(),
         resetAll: vi.fn(),

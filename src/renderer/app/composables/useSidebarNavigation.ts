@@ -53,7 +53,6 @@ export function useSidebarNavigation({ route, libraryStats, t }: SidebarNavigati
   function isPrimaryNavActive(path: string): boolean {
     return (
       activePath.value === path ||
-      (path === '/archive' && route.name === 'archive-annual-summary') ||
       (path === '/albums' && route.name === 'album-detail' && route.query?.returnTo !== '/search' && activePath.value === route.path) ||
       (path === '/search' && route.name === 'album-detail' && route.query?.returnTo === '/search')
     )

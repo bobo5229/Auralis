@@ -812,37 +812,40 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
     })
 
     await record(
-      'listening archive retains its calendar and annual summary without badges',
+      'listening archive keeps its calendar and daily albums after feature removal',
       async () => {
         const renderer = mainWindow.webContents
-        await renderer.executeJavaScript(`window.location.hash = '#/archive?year=2024'`)
+        await renderer.executeJavaScript(`window.location.hash = '#/archive/summary/2024'`)
         try {
-          await waitFor('archive calendar and full-width annual summary entry', () =>
+          await waitFor('archive calendar for the year in the legacy link', () =>
             renderer.executeJavaScript(`(() => {
-            const section = document.querySelector('.archive-calendar-section')
-            const banner = section?.querySelector('.archive-season-banner')
-            return Boolean(section?.querySelector('.heatmap-cell--interactive') &&
-              banner?.querySelector('.season-banner-link') &&
-              banner.clientWidth >= section.clientWidth - 4)
+            return window.location.hash === '#/archive?year=2024' &&
+              Boolean(document.querySelector('.heatmap-cell[data-date="2024-02-29"]'))
           })()`),
           )
           const retired = await renderer.executeJavaScript(`(() => {
           const { archive, playback } = window.auralis
           return !document.querySelector('.archive-milestone-case') &&
+            !document.querySelector('.archive-season-banner, .archive-summary-page') &&
+            !('getAnnualSummary' in archive) &&
             !('getBadgeAchievements' in archive) && !('onBadgeAchievementsChanged' in archive) &&
             !('getListeningEpoch' in playback) && !('recordListeningProgress' in playback)
         })()`)
-          if (!retired) throw new Error('Retired badge UI or IPC remains available')
+          if (!retired) throw new Error('Retired archive UI or IPC remains available')
           await renderer.executeJavaScript(
-            `document.querySelector('.heatmap-cell--interactive').click()`,
+            `document.querySelector('.archive-year-chevron').click()`,
           )
-          await waitFor('archive day albums', () =>
-            renderer.executeJavaScript(`Boolean(document.querySelector('.archive-day-albums'))`),
+          await waitFor('calendar after selecting the previous year', () =>
+            renderer.executeJavaScript(
+              `Boolean(document.querySelector('.heatmap-cell[data-date="2023-02-01"]'))`,
+            ),
           )
-          await renderer.executeJavaScript(`document.querySelector('.season-banner-link').click()`)
-          await waitFor('archive annual summary', () =>
-            renderer.executeJavaScript(`window.location.hash === '#/archive/summary/2024' &&
-            Boolean(document.querySelector('.archive-summary-page'))`),
+          await renderer.executeJavaScript(
+            `document.querySelector('.heatmap-cell[data-date="2023-02-01"]').click()`,
+          )
+          await waitFor('archive albums for the selected day', () =>
+            renderer.executeJavaScript(`Boolean(document.querySelector('.archive-day-albums') &&
+              document.querySelector('.heatmap-cell[data-date="2023-02-01"][aria-pressed="true"]'))`),
           )
         } finally {
           await renderer.executeJavaScript(`window.location.hash = '#/songs'`)

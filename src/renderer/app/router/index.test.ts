@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
@@ -13,25 +13,24 @@ vi.mock('@renderer/features/archive/pages/ArchivePage.vue', () => ({
   default: { name: 'ArchivePage', render: () => null },
 }))
 
-vi.mock('@renderer/features/archive/pages/ArchiveAnnualSummaryPage.vue', () => ({
-  default: { name: 'ArchiveAnnualSummaryPage', render: () => null },
-}))
-
 import { router } from './index'
 import { routeLoaders } from './routeComponentLoaders'
 
 describe('default route', () => {
-  it('opens the standalone annual summary while preserving the selected year', async () => {
-    await router.push('/archive/summary/2025')
-    expect(router.currentRoute.value.name).toBe('archive-annual-summary')
-    expect(router.currentRoute.value.params).toEqual({ year: '2025' })
-    expect(router.currentRoute.value.matched[0]?.components?.default).not.toBe(routeLoaders.library)
-  })
+  it.each([
+    ['2025', '/archive?year=2025'],
+    ['1899', '/archive'],
+  ])('redirects the retired annual summary for %s without a router warning', async (year, path) => {
+    const warn = vi.spyOn(console, 'warn')
+    onTestFinished(() => {
+      warn.mockRestore()
+    })
 
-  it('redirects unsupported annual summary years to the annual archive', async () => {
-    await router.push('/songs')
-    await router.push('/archive/summary/1899')
+    await router.push(`/archive/summary/${year}`)
+
     expect(router.currentRoute.value.name).toBe('archive')
+    expect(router.currentRoute.value.fullPath).toBe(path)
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('registers recently added as a fixed route using its standalone page loader', () => {

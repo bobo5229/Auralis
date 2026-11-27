@@ -1,5 +1,4 @@
 import { rendererDiagnostics } from '@renderer/shared/diagnostics/rendererDiagnostics'
-import { scheduleSeasonMeshWarmup } from '@renderer/features/archive/runtime/seasonMeshWarmup'
 import {
   defaultRouteLoaderRegistry,
   PRIMARY_WARMABLE_ROUTES,
@@ -29,7 +28,6 @@ export interface RouteWarmupOptions {
   now?: () => number
   minIdleTimeRemainingMs?: number
   idleTimeoutMs?: number
-  onRouteWarmed?: (name: WarmableRouteName) => void
 }
 
 const defaultIdleScheduler: IdleScheduler = {
@@ -105,7 +103,6 @@ export function createRouteWarmupCoordinator(options: RouteWarmupOptions = {}) {
     try {
       const result = await loadRoute(name)
       completed.add(name)
-      if (!isDisposed) options.onRouteWarmed?.(name)
       const durationMs = now() - startTime
       logDiagnostic(name, trigger, durationMs)
       return result
@@ -204,10 +201,6 @@ export function createRouteWarmupCoordinator(options: RouteWarmupOptions = {}) {
   }
 }
 
-export const defaultRouteWarmupCoordinator = createRouteWarmupCoordinator({
-  onRouteWarmed: (name) => {
-    if (name === 'archive') scheduleSeasonMeshWarmup()
-  },
-})
+export const defaultRouteWarmupCoordinator = createRouteWarmupCoordinator()
 
 export const { prefetchRouteOnIntent, schedulePrimaryRouteWarmup } = defaultRouteWarmupCoordinator
