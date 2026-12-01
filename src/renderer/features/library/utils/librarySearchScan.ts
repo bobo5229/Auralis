@@ -1,5 +1,6 @@
 export interface LibrarySearchRecord {
   readonly title: string
+  readonly titleDisplayKeys?: readonly string[]
   readonly artist: string
   readonly artistParts: readonly string[]
   readonly albumArtist: string

@@ -154,10 +154,6 @@ function onKeyDown(event: KeyboardEvent) {
 .most-played-track:hover {
   background: var(--auralis-control-hover-bg);
 }
-.most-played-track--selected,
-.most-played-track--selected:hover {
-  background: var(--auralis-theme-accent);
-}
 .most-played-track--playing :is(.most-played-title, .most-played-rank > span:last-child) {
   color: var(--auralis-selection-indicator);
 }
@@ -231,8 +227,8 @@ function onKeyDown(event: KeyboardEvent) {
   cursor: pointer;
 }
 .most-played-track--selected:not(.most-played-track--context) .most-played-play {
-  color: var(--auralis-theme-accent);
-  background: var(--auralis-control-primary-text);
+  color: var(--library-selected-track-bg);
+  background: var(--library-selected-track-fg);
 }
 .most-played-track:hover .most-played-play,
 .most-played-track:focus-within .most-played-play {

@@ -6,7 +6,13 @@ import { pointReference, startFloatingPosition } from '@renderer/shared/floating
 import { useOverlayFocusTrap } from '@renderer/shared/focus/useOverlayFocusTrap'
 import SidebarIcon from '@renderer/shared/components/SidebarIcon.vue'
 
-const props = defineProps<{ rail: boolean; active: boolean; count: number; blocked: boolean }>()
+const props = defineProps<{
+  rail: boolean
+  active: boolean
+  current?: 'page' | 'location'
+  count: number
+  blocked: boolean
+}>()
 const emit = defineEmits<{
   intent: []
   navigatePointer: [event: PointerEvent]
@@ -100,6 +106,7 @@ onBeforeUnmount(() => {
       :class="{ 'sidebar-link-active': active }"
       :draggable="false"
       :aria-label="t('nav.albums')"
+      :aria-current="current"
       :aria-haspopup="rail ? 'menu' : undefined"
       :aria-expanded="rail ? menuAnchor !== null : undefined"
       :aria-controls="menuAnchor ? 'sidebar-album-menu' : undefined"
@@ -197,17 +204,17 @@ onBeforeUnmount(() => {
 
 .is-active > .sidebar-cd-shortcut,
 .is-active > .sidebar-cd-shortcut:hover {
-  color: var(--auralis-selection-fg);
+  color: var(--sidebar-current-fg);
 }
 
 .sidebar-cd-shortcut:focus-visible {
   outline: 2px solid var(--auralis-focus-ring);
   outline-offset: 1px;
 }
-.is-active > .sidebar-cd-shortcut:focus-visible {
-  outline-color: var(--auralis-selection-fg);
-}
 
+.is-active > .sidebar-cd-shortcut:focus-visible {
+  outline-color: var(--sidebar-current-fg);
+}
 .sidebar-album-context-menu .library-context-menu-item {
   text-decoration: none;
 }

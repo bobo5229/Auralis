@@ -575,10 +575,10 @@ describe('ThemeAccentSettings', () => {
     const root = await mountSettings()
     await clickAndFlush(findClass(root, 'dark-accent-toggle')!)
     const card = findClass(root, 'dark-accent-preview-card')!
-    const style = card.props.style as Record<string, unknown>
-    expect(style['--dark-accent-preview']).toBe(
-      mode === 'light' ? lightState.resolution.value.display : darkState.resolution.value.display,
-    )
-    expect(style['--dark-accent-on-preview']).toBe(mode === 'light' ? '#FFFFFF' : '#121212')
+    expect(nodeText(findClass(card, 'dark-accent-preview-sample')!)).toBe('Aa 123')
+    expect(findClass(card, 'dark-accent-preview-switch')?.props.class).toContain('is-enabled')
+    expect(findClass(root, 'dark-accent-user-swatch')?.props.style).toMatchObject({
+      backgroundColor: mode === 'light' ? '#FB7185' : '#22D3EE',
+    })
   })
 })

@@ -6,7 +6,7 @@ All Songs 使用按排序生成的完整曲库快照。分页游标不透明且�
 
 迁移定义位于 src/main/database/schemaMigrations.ts，由 src/main/database/schema.ts 顺序执行。
 
-多值元数据先在主进程文件读取层按格式与字段解码为值列表，再统一清洗并使用 `; ` 存入数据库与 IPC 字符串。通用拆分器和编辑输入只按 `; ` 拆分；ID3v2.3 的流派 `TCON` 兼容 foobar2000 使用单独半角分号的编码，将 `Live;Cantopop` 解码为两个流派。此兼容处理限定于该格式与字段，其他字段和格式沿用各自规则。详见[多值元数据统一处理规则](../topics/metadata/TECHDOC-multivalue-metadata-2026-10-03.md)。
+多值元数据先在主进程文件读取层按格式与字段解码为值列表，再统一清洗并使用 `; ` 存入数据库与 IPC 字符串。通用拆分器只按 `; ` 拆分。读取 ID3v2.3 流派字段 `TCON` 时，兼容 foobar2000 使用单个半角分号分隔流派的编码。详见[多值元数据统一处理规则](../topics/metadata/TECHDOC-multivalue-metadata-2026-10-03.md)。
 
 文件规范值保留真实缺失状态，展示回退值不进入标签写回。历史 `legacy_user_edit` 按字段覆盖位保留显式空值；扫描、监听、刷新和路径找回共用有效值投影。正式应用不再提供内置编辑或标签写入；历史覆盖加入已有恢复刷新队列，只有完整文件读取通过身份、指纹校验后才在同一事务解除并移除队列项。离线、读取失败或过期结果继续保留旧显示；歌词与封面局部更新不解除文本覆盖。详见[元数据体系优化方案](../topics/metadata/TECHDOC-metadata-system-optimization-2026-10-28.md)。
 

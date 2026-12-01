@@ -144,6 +144,7 @@ function expectLightAccentVars(styleValues: Map<string, string>, value: unknown)
   expect(styleValues.get('--auralis-light-accent')).toBe(expected.display)
   expect(styleValues.get('--auralis-light-accent-soft')).toBe(expected.soft)
   expect(styleValues.get('--auralis-light-on-accent')).toBe(expected.onAccent)
+  expect(styleValues.get('--auralis-light-on-selection')).toBe(expected.onSelection)
 }
 
 it.each([
@@ -181,6 +182,8 @@ it('reads the theme and accent independently when one storage key throws', () =>
 
 it.each([
   ['default', undefined, DEFAULT_LIGHT_ACCENT],
+  ['coral', '#F16B52', '#F16B52'],
+  ['near the foreground switch', '#757575', '#757575'],
   ['white', '#FFFFFF', '#FFFFFF'],
   ['custom green', '#00FF00', '#00FF00'],
   ['fractional hover contrast', '#09AAB0', '#09AAB0'],

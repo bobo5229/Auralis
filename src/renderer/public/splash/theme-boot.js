@@ -192,6 +192,11 @@
       display: display,
       soft: lightSoftForAccent(display),
       onAccent: '#FFFFFF',
+      onSelection:
+        contrastRatio(rgbFromHex('#000000'), sourceRgb) >=
+        contrastRatio(rgbFromHex('#FFFFFF'), sourceRgb)
+          ? '#000000'
+          : '#FFFFFF',
       darkened: display !== source,
     }
   }
@@ -264,6 +269,7 @@
   root.style.setProperty('--auralis-light-accent', resolvedLightAccent.display)
   root.style.setProperty('--auralis-light-accent-soft', resolvedLightAccent.soft)
   root.style.setProperty('--auralis-light-on-accent', resolvedLightAccent.onAccent)
+  root.style.setProperty('--auralis-light-on-selection', resolvedLightAccent.onSelection)
   if (storedEnglishFont) {
     root.style.setProperty(
       '--auralis-font-latin',

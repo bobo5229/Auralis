@@ -6,7 +6,8 @@ import { prefetchRouteOnIntent } from '../router/routeWarmup'
 import type { WarmableRouteName } from '../router/routeComponentLoaders'
 
 interface SidebarNavigationOptions {
-  route: Pick<RouteLocationNormalizedLoaded, 'path' | 'name'> & Partial<Pick<RouteLocationNormalizedLoaded, 'query'>>
+  route: Pick<RouteLocationNormalizedLoaded, 'path' | 'name'> &
+    Partial<Pick<RouteLocationNormalizedLoaded, 'query'>>
   libraryStats: Readonly<Ref<LibraryStats>>
   t: (key: string) => string
 }
@@ -50,12 +51,18 @@ export function useSidebarNavigation({ route, libraryStats, t }: SidebarNavigati
       routeName: 'archive',
     },
   ])
+  const currentPrimaryPath = computed(() => {
+    if (route.name !== 'album-detail') return route.path
+    return route.query?.returnTo === '/search' ? '/search' : '/albums'
+  })
+
   function isPrimaryNavActive(path: string): boolean {
-    return (
-      activePath.value === path ||
-      (path === '/albums' && route.name === 'album-detail' && route.query?.returnTo !== '/search' && activePath.value === route.path) ||
-      (path === '/search' && route.name === 'album-detail' && route.query?.returnTo === '/search')
-    )
+    return path === (activePath.value === route.path ? currentPrimaryPath.value : activePath.value)
+  }
+
+  function getPrimaryNavCurrent(path: string): 'page' | 'location' | undefined {
+    if (path !== currentPrimaryPath.value) return undefined
+    return path === route.path ? 'page' : 'location'
   }
   function onRouteIntent(routeName?: WarmableRouteName): void {
     if (routeName) {
@@ -164,6 +171,7 @@ export function useSidebarNavigation({ route, libraryStats, t }: SidebarNavigati
     activePath,
     primaryNavItems,
     isPrimaryNavActive,
+    getPrimaryNavCurrent,
     onRouteIntent,
     setPendingActive,
     setPendingActiveFromPointer,

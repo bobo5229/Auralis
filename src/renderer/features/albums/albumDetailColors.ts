@@ -51,6 +51,7 @@ export function albumDetailColors(source: RgbColor) {
   const mainText = text(defaults.text, main)
   const accentText = text(defaults.text, accent)
   const sideText = text(defaults.text, side)
+  const sideSelection = mix(side, sideText, 0.12)
   return {
     main,
     divider: mainText,
@@ -66,6 +67,8 @@ export function albumDetailColors(source: RgbColor) {
     mainMuted: text(defaults.muted, main),
     mainFaint: text(defaults.faint, main),
     sideText,
+    sideSelection,
+    sideSelectionText: text(sideText, sideSelection),
     sideMuted: text(defaults.muted, side),
     sideFaint: text(defaults.faint, side),
     lyricsActive: text(getContrastRatio(rgb(255), side) >= 4.5 ? defaults.active : rgb(32), side),

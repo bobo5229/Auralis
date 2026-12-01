@@ -19,14 +19,12 @@ const { t, locale } = useI18n()
 const { theme } = useTheme()
 const {
   darkAccent,
-  resolution: darkResolution,
   persistFailed: darkPersistFailed,
   setDarkAccent,
   resetDarkAccent,
 } = useDarkAccent()
 const {
   lightAccent,
-  resolution: lightResolution,
   persistFailed: lightPersistFailed,
   setLightAccent,
   resetLightAccent,
@@ -38,9 +36,6 @@ const pickerHostRef = ref<HTMLElement | null>(null)
 const focusInteraction = ref<'pointer' | 'keyboard'>('keyboard')
 const activeAccent = computed(() =>
   theme.value === 'light' ? lightAccent.value : darkAccent.value,
-)
-const activeResolution = computed(() =>
-  theme.value === 'light' ? lightResolution.value : darkResolution.value,
 )
 const activePersistFailed = computed(() =>
   theme.value === 'light' ? lightPersistFailed.value : darkPersistFailed.value,
@@ -82,10 +77,6 @@ const pickerBinding = computed(() => {
   }
 })
 const presetColors = [...DARK_ACCENT_PRESETS]
-const previewStyle = computed(() => ({
-  '--dark-accent-preview': activeResolution.value.display,
-  '--dark-accent-on-preview': activeResolution.value.onAccent,
-}))
 
 function setEditingAccent(value: string): void {
   if (theme.value === 'light') setLightAccent(value)
@@ -238,7 +229,7 @@ watch(activeAccent, async () => {
         @input.capture="clearPickerIssueOnInput"
       >
         <div class="dark-accent-picker-content">
-          <div class="dark-accent-preview-card" :style="previewStyle">
+          <div class="dark-accent-preview-card">
             <div class="dark-accent-preview-row">
               <div class="dark-accent-preview-header">
                 <span class="dark-accent-preview-label">
@@ -411,12 +402,10 @@ watch(activeAccent, async () => {
 .dark-accent-preview-icon {
   width: 18px;
   height: 18px;
-  color: var(--dark-accent-preview);
+  color: var(--auralis-theme-accent);
 }
 
 .dark-accent-preview-card .dark-accent-preview-controls > .dark-accent-preview-switch {
-  background: var(--dark-accent-preview);
-  border-color: var(--dark-accent-preview);
   pointer-events: none;
 }
 
@@ -433,7 +422,7 @@ watch(activeAccent, async () => {
   display: block;
   width: 60%;
   height: 100%;
-  background: var(--dark-accent-preview);
+  background: var(--auralis-progress-fill);
 }
 
 .dark-accent-preview-label {
@@ -458,8 +447,8 @@ watch(activeAccent, async () => {
   justify-content: center;
   padding: 0 10px;
   border-radius: 8px;
-  color: var(--dark-accent-on-preview);
-  background: var(--dark-accent-preview);
+  color: var(--auralis-selection-fg);
+  background: var(--auralis-selection-bg);
   font-size: 12px;
   font-weight: 600;
 }

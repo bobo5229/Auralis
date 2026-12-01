@@ -3,6 +3,12 @@ import { DEFAULT_LIGHT_ACCENT, DEFAULT_LIGHT_ACCENT_SOFT } from '../constants/li
 import { getContrastRatio } from '@renderer/shared/color/colorMath'
 import { getLightAccentContrastRatios, resolveLightAccent } from './resolveLightAccent'
 
+const rgb = (hex: string) => ({
+  r: Number.parseInt(hex.slice(1, 3), 16),
+  g: Number.parseInt(hex.slice(3, 5), 16),
+  b: Number.parseInt(hex.slice(5, 7), 16),
+})
+
 describe('light accent color rules', () => {
   it('preserves the current default light appearance', () => {
     expect(resolveLightAccent(DEFAULT_LIGHT_ACCENT)).toEqual({
@@ -10,8 +16,24 @@ describe('light accent color rules', () => {
       display: DEFAULT_LIGHT_ACCENT,
       soft: DEFAULT_LIGHT_ACCENT_SOFT,
       onAccent: '#FFFFFF',
+      onSelection: '#FFFFFF',
       darkened: false,
     })
+  })
+
+  it.each([
+    ['#F16B52', '#000000'],
+    ['#757575', '#FFFFFF'],
+    ['#767676', '#000000'],
+    ['#000000', '#FFFFFF'],
+    ['#FFFFFF', '#000000'],
+  ])('chooses the higher-contrast foreground on the original %s selection', (source, expected) => {
+    const result = resolveLightAccent(source)
+    expect(result.source).toBe(source)
+    expect(result.onSelection).toBe(expected)
+    expect(getContrastRatio(rgb(result.source), rgb(result.onSelection))).toBeGreaterThanOrEqual(
+      4.5,
+    )
   })
 
   it('keeps default hover text above the 4.5 contrast target with the 90/10 mix', () => {
@@ -31,11 +53,6 @@ describe('light accent color rules', () => {
     'keeps %s readable on the fractional sRGB hover mix used by CSS',
     (source) => {
       const result = resolveLightAccent(source)
-      const rgb = (hex: string) => ({
-        r: Number.parseInt(hex.slice(1, 3), 16),
-        g: Number.parseInt(hex.slice(3, 5), 16),
-        b: Number.parseInt(hex.slice(5, 7), 16),
-      })
       const accent = rgb(result.display)
       const soft = rgb(result.soft)
       const hover = {

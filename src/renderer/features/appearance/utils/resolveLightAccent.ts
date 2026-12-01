@@ -12,6 +12,7 @@ export interface LightAccentResolution {
   display: string
   soft: string
   onAccent: string
+  onSelection: string
   darkened: boolean
 }
 
@@ -86,11 +87,17 @@ function resolveDisplayColor(source: string): string {
 export function resolveLightAccent(value: unknown): LightAccentResolution {
   const source = normalizeDarkAccent(value) ?? DEFAULT_LIGHT_ACCENT
   const display = resolveDisplayColor(source)
+  const selection = rgbFromHex(source)
   return {
     source,
     display,
     soft: softForAccent(display),
     onAccent: '#FFFFFF',
+    onSelection:
+      contrastRatio(rgbFromHex('#000000'), selection) >=
+      contrastRatio(rgbFromHex('#FFFFFF'), selection)
+        ? '#000000'
+        : '#FFFFFF',
     darkened: display !== source,
   }
 }

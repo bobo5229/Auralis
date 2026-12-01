@@ -46,7 +46,6 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
       @dblclick="emit('play', track.id)"
       @keydown.enter.prevent="emit('play', track.id)"
     />
-    <span v-if="selected" class="search-song-check i-lucide-check" aria-hidden="true"></span>
     <span class="search-song-artwork">
       <img
         v-if="artwork && !imageFailed"
@@ -60,6 +59,14 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
       <span v-else class="search-song-placeholder"
         ><span class="i-lucide-music-2" aria-hidden="true"
       /></span>
+      <button
+        type="button"
+        class="search-song-play"
+        :aria-label="t('player.playTrack', { title: title + ' — ' + artist })"
+        @click="emit('play', track.id)"
+      >
+        <span class="i-ph-play-fill" aria-hidden="true"></span>
+      </button>
       <span v-if="current" class="search-song-playing"
         ><PlayingIndicator :playing="playing"
       /></span>
@@ -124,20 +131,7 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
   );
 }
 .search-song.is-selected {
-  background: var(--auralis-selection-bg);
-  color: var(--auralis-selection-fg);
-}
-.search-song.is-selected:hover {
-  background: var(--auralis-selection-hover-bg);
-}
-.search-song-check {
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  width: 14px;
-  height: 14px;
-  color: var(--auralis-selection-indicator);
-  pointer-events: none;
+  background: color-mix(in srgb, var(--auralis-main-bg) 86%, var(--auralis-selection-indicator));
 }
 .search-song-artwork {
   position: relative;
@@ -163,21 +157,40 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
   height: 32px;
   color: var(--auralis-text-faint);
 }
-.search-song-playing {
+.search-song-playing,
+.search-song .search-song-play {
   position: absolute;
-  left: 8px;
-  bottom: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
   border-radius: 50%;
   color: #fff;
   background: rgb(0 0 0 / 70%);
 }
+.search-song-playing {
+  right: 8px;
+  bottom: 8px;
+  width: 28px;
+  height: 28px;
+}
+.search-song .search-song-play {
+  bottom: 6px;
+  left: 6px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.search-song-play > span {
+  width: 18px;
+  height: 18px;
+}
+.search-song:is(:hover, :has(:focus-visible)) .search-song-play {
+  opacity: 1;
+  pointer-events: auto;
+}
 .search-song-copy {
-  padding-right: 20px;
   box-sizing: border-box;
   pointer-events: none;
   width: 100%;
@@ -239,20 +252,5 @@ const album = computed(() => songText(props.track.album) || t('library.missing.a
 .search-song-album:hover {
   color: var(--auralis-text-muted);
   text-decoration: underline;
-}
-.search-song.is-selected
-  :is(
-    strong,
-    .search-song-caption,
-    .search-song-duration,
-    .search-song-album,
-    .search-song-check,
-    .search-song-placeholder > span
-  ) {
-  color: var(--auralis-selection-fg);
-}
-.search-song.is-selected button:focus-visible {
-  outline-color: var(--auralis-selection-fg);
-  outline-offset: -2px;
 }
 </style>

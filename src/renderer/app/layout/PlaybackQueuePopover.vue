@@ -8,6 +8,7 @@ import { useChineseTextDisplay } from '@renderer/shared/preferences/useChineseTe
 import { useOverlayFocusTrap } from '@renderer/shared/focus/useOverlayFocusTrap'
 import { resolveRestorablePlayerTrigger } from '@renderer/app/utils/playerOverlayFocus'
 import type { PlaybackTrack } from '@renderer/features/playback/types'
+import PlayingIndicator from '@renderer/features/appearance/components/PlayingIndicator.vue'
 import FrostedSurface from '@renderer/shared/components/FrostedSurface.vue'
 
 const props = defineProps<{
@@ -49,8 +50,16 @@ onMounted(() => {
 })
 onBeforeUnmount(() => floatingPosition?.dispose())
 
-const { currentTrack, currentIndex, upcomingTracks, isQueueEmpty, playTrack, isActive } =
-  usePlaybackQueue()
+const {
+  currentTrack,
+  currentIndex,
+  upcomingTracks,
+  isQueueEmpty,
+  isPlaying,
+  isPlaybackPending,
+  playTrack,
+  isActive,
+} = usePlaybackQueue()
 
 const scrollRef = ref<HTMLElement | null>(null)
 const artworkErrorIds = ref<Set<number>>(new Set())
@@ -106,8 +115,7 @@ useOverlayFocusTrap({
     <div v-if="isQueueEmpty" class="queue-empty">{{ t('player.queueEmpty') }}</div>
 
     <template v-else>
-      <!-- Now playing -->
-      <div class="queue-popover-section-label">{{ t('player.nowPlaying') }}</div>
+      <div class="queue-popover-section-label">{{ t('player.currentTrack') }}</div>
       <div
         v-if="currentTrack"
         class="queue-item queue-item-active"
@@ -141,6 +149,16 @@ useOverlayFocusTrap({
             {{ formatSubtitle(currentTrack) }}
           </div>
         </div>
+        <span v-if="isPlaybackPending" class="sr-only">{{ t('player.playbackLoading') }}</span>
+        <span
+          v-else
+          class="queue-current-state"
+          role="img"
+          :aria-label="t(isPlaying ? 'player.nowPlaying' : 'player.paused')"
+        >
+          <PlayingIndicator v-if="isPlaying" :playing="isPlaying" />
+          <span v-else class="i-ph-pause-fill" aria-hidden="true"></span>
+        </span>
       </div>
 
       <div v-if="upcomingTracks.length > 0" class="queue-popover-section-label">
@@ -197,5 +215,11 @@ useOverlayFocusTrap({
 <style scoped>
 .queue-popover {
   isolation: isolate;
+}
+.queue-current-state {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--auralis-playbar-control-selected-fg);
 }
 </style>

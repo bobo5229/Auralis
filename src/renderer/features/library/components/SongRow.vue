@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import PlayingIndicator from '@renderer/features/appearance/components/PlayingIndicator.vue'
+import TrackRowPlayButton from './TrackRowPlayButton.vue'
 import { useI18n } from 'vue-i18n'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import { useChineseTextDisplay } from '@renderer/shared/preferences/useChineseTextDisplay'
@@ -33,6 +34,7 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const { songText, songValues } = useChineseTextDisplay()
+const rowElement = ref<HTMLElement | null>(null)
 const imgError = ref(false)
 const titleDisplay = computed(() =>
   formatMetadataDisplay(songText(props.track.title), t('library.missing.title')),
@@ -54,6 +56,7 @@ const defaultVisibleColumns = computed<readonly LibraryFlatColumnId[]>(() =>
     : ['artwork', 'title', 'artist', 'album', 'duration'],
 )
 const visibleColumns = computed(() => props.visibleColumns ?? defaultVisibleColumns.value)
+const hasArtworkColumn = computed(() => visibleColumns.value.includes('artwork'))
 
 watch(
   () => props.artworkUrl,
@@ -85,91 +88,146 @@ function onKeyDown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
-    class="song-row library-flat-track-grid w-full items-center select-none cursor-pointer"
-    :class="{
-      'song-row--even': index % 2 === 0,
-      'song-row--odd': index % 2 !== 0,
-      'song-row--alt': index % 2 !== 0,
-      'song-row--playing': nowPlaying,
-      'song-row--selected': selected,
-      'library-track-context-selected': contextSelected,
-      'library-flat-track-grid--with-play-count': showPlayCount,
-    }"
-    :data-track-id="track.id"
-    role="button"
-    :tabindex="focused ? 0 : -1"
-    :aria-pressed="selected"
-    :aria-current="nowPlaying ? 'true' : undefined"
-    :aria-label="
-      t('library.a11y.songRow', {
-        index: index + 1,
-        title: titleDisplay.text,
-        artist: artistDisplay.text,
-      }) + (showPlayCount ? `，${playCountDisplay}` : '')
-    "
-    @dblclick="emit('play', track.id)"
-    @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
-    @keydown="onKeyDown"
-    @focus="emit('focus', track.id)"
-  >
-    <span class="auralis-track-focus-marker" aria-hidden="true"></span>
-    <div v-if="visibleColumns.includes('artwork')" class="song-cover overflow-hidden">
-      <img
-        v-if="artworkUrl && !imgError"
-        :src="artworkUrl"
-        loading="lazy"
-        decoding="async"
-        draggable="false"
-        class="h-full w-full object-cover"
-        @error="imgError = true"
-      />
-      <span v-else class="i-lucide-music text-sm text-[var(--auralis-text-disabled)]"></span>
-    </div>
+  <div class="song-row-entry">
     <div
-      v-if="visibleColumns.includes('title')"
-      class="song-title min-w-0 library-flat-column--title"
+      ref="rowElement"
+      class="song-row library-flat-track-grid w-full items-center select-none cursor-pointer"
+      :class="{
+        'song-row--selected': selected,
+        'library-track-context-selected': contextSelected,
+        'library-flat-track-grid--with-play-count': showPlayCount,
+      }"
+      :data-track-id="track.id"
+      role="button"
+      :tabindex="focused ? 0 : -1"
+      :aria-pressed="selected"
+      :aria-current="nowPlaying ? 'true' : undefined"
+      :aria-label="
+        t('library.a11y.songRow', {
+          index: index + 1,
+          title: titleDisplay.text,
+          artist: artistDisplay.text,
+        }) + (showPlayCount ? `，${playCountDisplay}` : '')
+      "
+      @click="emit('select', track.id)"
+      @dblclick="emit('play', track.id)"
+      @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
+      @keydown="onKeyDown"
+      @focus="emit('focus', track.id)"
     >
-      <PlayingIndicator v-if="nowPlaying" :playing="isPlaying" />
-      <span v-tooltip.overflow="titleDisplay.text" class="song-title-main block truncate">{{
-        titleDisplay.text
-      }}</span>
+      <div v-if="hasArtworkColumn" class="song-cover relative overflow-hidden">
+        <img
+          v-if="artworkUrl && !imgError"
+          :src="artworkUrl"
+          alt=""
+          loading="lazy"
+          decoding="async"
+          draggable="false"
+          class="h-full w-full object-cover"
+          @error="imgError = true"
+        />
+        <span v-else class="i-lucide-music text-sm text-[var(--auralis-text-muted)]"></span>
+        <span v-if="nowPlaying" class="song-cover-playing" aria-hidden="true">
+          <PlayingIndicator :playing="isPlaying" :size="18" />
+        </span>
+      </div>
+      <div
+        v-if="visibleColumns.includes('title')"
+        class="song-title min-w-0 library-flat-column--title"
+      >
+        <PlayingIndicator v-if="nowPlaying && !hasArtworkColumn" :playing="isPlaying" />
+        <span v-tooltip.overflow="titleDisplay.text" class="song-title-main block truncate">{{
+          titleDisplay.text
+        }}</span>
+      </div>
+      <div
+        v-if="visibleColumns.includes('artist')"
+        class="song-artist min-w-0 library-flat-column--artist"
+      >
+        <span v-tooltip.overflow="artistDisplay.text" class="block truncate">{{
+          artistDisplay.text
+        }}</span>
+      </div>
+      <div
+        v-if="visibleColumns.includes('album')"
+        class="song-album min-w-0 library-flat-column--album"
+      >
+        <span v-tooltip.overflow="songText(track.album)" class="block truncate text-right">{{
+          songText(track.album)
+        }}</span>
+      </div>
+      <div
+        v-if="visibleColumns.includes('play-count')"
+        class="song-play-count library-flat-column--play-count text-right tabular-nums"
+        :title="playCountDisplay"
+      >
+        <span class="song-play-count-number">{{ track.playCount.toLocaleString(locale) }}</span>
+        <span class="song-play-count-unit">{{ playCountUnit }}</span>
+      </div>
+      <div
+        v-if="visibleColumns.includes('duration')"
+        v-tooltip.overflow="formatDuration(track.durationSeconds)"
+        class="song-duration library-flat-column--duration min-w-0 truncate text-right tabular-nums"
+      >
+        {{ formatDuration(track.durationSeconds) }}
+      </div>
     </div>
-    <div
-      v-if="visibleColumns.includes('artist')"
-      class="song-artist min-w-0 library-flat-column--artist"
-    >
-      <span v-tooltip.overflow="artistDisplay.text" class="block truncate">{{
-        artistDisplay.text
-      }}</span>
-    </div>
-    <div
-      v-if="visibleColumns.includes('album')"
-      class="song-album min-w-0 library-flat-column--album"
-    >
-      <span v-tooltip.overflow="songText(track.album)" class="block truncate text-right">{{
-        songText(track.album)
-      }}</span>
-    </div>
-    <div
-      v-if="visibleColumns.includes('play-count')"
-      class="song-play-count library-flat-column--play-count text-right tabular-nums"
-      :title="playCountDisplay"
-    >
-      <span class="song-play-count-number">{{ track.playCount.toLocaleString(locale) }}</span>
-      <span class="song-play-count-unit">{{ playCountUnit }}</span>
-    </div>
-    <div
-      v-if="visibleColumns.includes('duration')"
-      v-tooltip.overflow="formatDuration(track.durationSeconds)"
-      class="song-duration library-flat-column--duration min-w-0 truncate text-right tabular-nums"
-    >
-      {{ formatDuration(track.durationSeconds) }}
-    </div>
+    <TrackRowPlayButton
+      v-if="hasArtworkColumn"
+      class="song-cover-play"
+      :row-element="rowElement"
+      :focused="focused"
+      :label="t('player.playTrack', { title: titleDisplay.text + ' — ' + artistDisplay.text })"
+      @play="emit('play', track.id)"
+      @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
+    />
   </div>
 </template>
 
 <style scoped>
+.song-cover-playing,
+.song-cover-play {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  color: white;
+  background: rgb(0 0 0 / 58%);
+}
+
+.song-cover-playing {
+  inset: 0;
+  pointer-events: none;
+}
+
+.song-cover-play {
+  inset-inline-start: var(--library-flat-grid-padding-inline);
+  /* Center on the artwork above the row's one-pixel divider. */
+  inset-block: 0 1px;
+  margin-block: auto;
+  width: var(--library-flat-artwork-size);
+  height: var(--library-flat-artwork-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--auralis-artwork-radius-thumbnail);
+  font-size: 18px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.song-row-entry:hover > .song-cover-play,
+.song-cover-play:focus-visible {
+  opacity: 1;
+}
+
+.song-row-entry:is(:hover, :has(> .song-cover-play:focus-visible)) .song-cover-playing {
+  visibility: hidden;
+}
+
+.song-cover-play:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -3px;
+}
+
 .song-title {
   display: flex;
   align-items: center;

@@ -108,6 +108,8 @@ const liveDetailColorStyle = computed<CSSProperties>(() => {
     '--album-detail-main-muted': cssAlbumColor(c.mainMuted),
     '--album-detail-main-faint': cssAlbumColor(c.mainFaint),
     '--album-detail-side-text': cssAlbumColor(c.sideText),
+    '--album-detail-side-selection': cssAlbumColor(c.sideSelection),
+    '--album-detail-side-selection-text': cssAlbumColor(c.sideSelectionText),
     '--album-detail-side-muted': cssAlbumColor(c.sideMuted),
     '--album-detail-side-faint': cssAlbumColor(c.sideFaint),
     '--album-detail-lyrics-active': cssAlbumColor(c.lyricsActive),

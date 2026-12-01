@@ -98,17 +98,17 @@ runtime setup are documented under [resources/](resources/README.md).
 
 ## Development
 
-Use PowerShell and `npm.cmd` on Windows:
+Install dependencies in PowerShell with `npm.cmd install --cache .npm-cache`.
+
+If the Electron runtime or the `better-sqlite3` binary has changed, or their ABI match is
+unknown, run this in-memory SQLite test under Electron.
 
 ```powershell
-npm.cmd install --cache .npm-cache
-npm.cmd run rebuild:native
-npm.cmd run dev
+npm.cmd run test:native -- src/main/repositories/playbackPath.native.test.ts
 ```
 
-`better-sqlite3` must match Electron's native-module ABI. Run `rebuild:native` after installing
-dependencies or changing Electron before starting the application or running the Electron-native
-test channel.
+If Electron reports a missing, damaged, or ABI-incompatible SQLite binding, run `npm.cmd run rebuild:native`
+and repeat the test. Start the app with `npm.cmd run dev`. See the [environment rules](docs/rules/environment.md).
 
 ## Verification
 
@@ -119,16 +119,10 @@ npm.cmd run lint
 npm.cmd run build
 ```
 
-`npm.cmd test` runs three checks:
-
-1. Ordinary Vitest tests in the Node.js process (`test:unit`), excluding `*.native.test.ts`.
-2. `*.native.test.ts` through Vitest hosted by Electron (`test:native`), so SQLite and other
-   `better-sqlite3` paths use the correct Electron ABI.
-3. The static Library visual-scope check (`test:library-scope`).
-
-The build script already runs type checking before the electron-vite production build. The Windows
-CI workflow rebuilds native modules first, runs the complete test suite and lint, and then uses the
-build script as the type-check and production-build gate.
+`npm.cmd test` runs ordinary Vitest tests in Node.js and `*.native.test.ts` under Electron,
+then checks Library style scoping and workspace cleanup. The build script includes type checking.
+See the [package scripts](package.json) and [Windows CI workflow](.github/workflows/windows-ci.yml)
+for the full commands.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`AGENTS.md`](AGENTS.md) for the current
 architecture boundaries and repository-specific contribution rules.

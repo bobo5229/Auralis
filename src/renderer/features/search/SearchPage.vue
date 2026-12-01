@@ -68,8 +68,28 @@ const categoryCount = (category: string) =>
       ? albums.value.length
       : songs.value.length + albums.value.length
 
-function selectCategory(category: typeof session.category): void {
+const alternateResults = computed(() => {
+  if (session.category === 'albums' && !albums.value.length && songs.value.length) {
+    return {
+      category: 'songs' as const,
+      title: t('search.noAlbums'),
+      action: t('search.viewMatchingSongs', songs.value.length),
+    }
+  }
+  if (session.category === 'songs' && !songs.value.length && albums.value.length) {
+    return {
+      category: 'albums' as const,
+      title: t('search.noSongs'),
+      action: t('search.viewMatchingAlbums', albums.value.length),
+    }
+  }
+  return null
+})
+
+async function showCategoryResults(category: 'songs' | 'albums'): Promise<void> {
   session.category = category
+  await nextTick()
+  scroller.value?.querySelector('h2')?.focus({ preventScroll: true })
 }
 function onSearchKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
@@ -188,7 +208,7 @@ function openSongAlbum(id: number): void {
             :key="category"
             type="button"
             :aria-pressed="session.category === category"
-            @click="selectCategory(category)"
+            @click="session.category = category"
           >
             {{ t(`search.${category}`)
             }}<span v-if="session.query.trim() && !busy && !isLoading">{{
@@ -229,6 +249,13 @@ function openSongAlbum(id: number): void {
         @action="retry"
       />
       <MainPageStatus
+        v-else-if="alternateResults"
+        kind="empty"
+        :title="alternateResults.title"
+        :action-label="alternateResults.action"
+        @action="showCategoryResults(alternateResults.category)"
+      />
+      <MainPageStatus
         v-else-if="!categoryCount(session.category)"
         kind="empty"
         :title="t('search.noResults')"
@@ -239,13 +266,13 @@ function openSongAlbum(id: number): void {
           :aria-label="t('search.songs')"
         >
           <div class="search-section-heading">
-            <h2>
+            <h2 tabindex="-1">
               {{ t('search.songs') }} <span>{{ songs.length }}</span>
             </h2>
             <button
               v-if="session.category === 'all' && songs.length > visibleSongs.length"
               type="button"
-              @click="selectCategory('songs')"
+              @click="showCategoryResults('songs')"
             >
               {{ t('search.viewAll') }}<span class="i-lucide-chevron-right" aria-hidden="true" />
             </button>
@@ -280,13 +307,13 @@ function openSongAlbum(id: number): void {
           :aria-label="t('search.albums')"
         >
           <div class="search-section-heading">
-            <h2>
+            <h2 tabindex="-1">
               {{ t('search.albums') }} <span>{{ albums.length }}</span>
             </h2>
             <button
               v-if="session.category === 'all' && albums.length > visibleAlbums.length"
               type="button"
-              @click="selectCategory('albums')"
+              @click="showCategoryResults('albums')"
             >
               {{ t('search.viewAll') }}<span class="i-lucide-chevron-right" aria-hidden="true" />
             </button>

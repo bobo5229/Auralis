@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
+import { createI18n } from 'vue-i18n'
+import en from '@renderer/locales/en.json'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import type { LibraryChangedEvent } from '@shared/types/libraryEvents'
 import type { PlaybackAudioCallbacks } from '@renderer/features/playback/audio/playbackAudioRuntime'
@@ -8,6 +10,7 @@ import type { PlaybackDependencies } from '@renderer/features/playback/runtime/p
 import {
   shellTestDocument as doc,
   shellTestRenderer as renderer,
+  type ShellTestElement,
 } from '@renderer/testUtils/rendererTestHost'
 import SearchPage from './SearchPage.vue'
 import { searchSession } from './searchSession'
@@ -23,7 +26,6 @@ const { libraryListeners, onChanged } = vi.hoisted(() => {
 })
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ name: 'search' }), useRouter: () => ({}) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@vueuse/core', () => ({ useElementSize: () => ({ width: ref(320), height: ref(190) }) }))
 vi.mock('@renderer/shared/diagnostics/rendererDiagnostics', () => ({
   rendererDiagnostics: { warn: vi.fn(), error: vi.fn() },
@@ -70,7 +72,12 @@ function track(id: number, album: string): TrackListItem {
   }
 }
 
-const catalog = [track(1, 'Match'), track(2, 'Match'), track(3, 'Outside')]
+const catalog = [
+  track(1, 'Match'),
+  track(2, 'Match'),
+  track(3, 'Outside'),
+  { ...track(4, ''), title: 'Untitled demo' },
+]
 let availableTracks = catalog
 const prepareSource = vi.fn<(id: number) => Promise<{ url: string }>>()
 const getRandomTrack = vi.fn<PlaybackDependencies['getRandomTrack']>()
@@ -83,6 +90,11 @@ function setQuery(value: string): void {
   const input = doc.body.querySelector('input')!
   Object.assign(input, { value })
   input.dispatchEvent(new Event('input'))
+}
+
+function click(button: ShellTestElement): void {
+  const activate = button.props.onClick as (event: Event) => void
+  activate(new Event('click'))
 }
 
 function playResult(kind: 'song' | 'album'): void {
@@ -158,6 +170,7 @@ beforeEach(async () => {
   searchSession.query = ''
   searchSession.category = 'all'
   const app = renderer.createApp(SearchPage)
+  app.use(createI18n({ legacy: false, locale: 'en', messages: { en } }))
   app.directive('tooltip', {})
   app.mount(doc.body)
   unmount = () => app.unmount()
@@ -172,7 +185,66 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('search category results', () => {
+  it.each([
+    {
+      from: 'albums',
+      query: 'Track',
+      title: en.search.noAlbums,
+      action: 'View 3 matching songs',
+      to: 'songs',
+    },
+    {
+      from: 'songs',
+      query: 'Unknown Album',
+      title: en.search.noSongs,
+      action: 'View 1 matching album',
+      to: 'albums',
+    },
+  ] as const)(
+    'offers matching $to from an empty $from category and focuses the results',
+    async ({ from, query, title, action, to }) => {
+      const categories = doc.body.querySelector('.search-categories')!.querySelectorAll('button')
+      click(categories[from === 'albums' ? 2 : 1])
+      setQuery(query)
+      await vi.waitFor(() => expect(doc.body.querySelector('h3')?.text).toBe(title))
+      const button = doc.body.querySelector('.main-page-status')!.querySelector('button')!
+      expect(button.text).toBe(action)
+      click(button)
+      await nextTick()
+      expect(searchSession.category).toBe(to)
+      expect(searchSession.query).toBe(query)
+      expect(doc.activeElement).toBe(doc.body.querySelector('h2'))
+      expect(
+        doc.body.querySelector(to === 'songs' ? '.search-song-main' : '.album-card-play'),
+      ).toBeTruthy()
+    },
+  )
+
+  it('shows a library-wide empty state when there are no matches in any category', async () => {
+    setQuery('missing')
+    await vi.waitFor(() => expect(doc.body.querySelector('h3')?.text).toBe(en.search.noResults))
+    expect(doc.body.querySelector('.main-page-status')!.querySelector('button')).toBeNull()
+  })
+})
+
 describe('search result playback', () => {
+  it('selects on a card click and starts the matching queue from its cover play button', async () => {
+    const card = doc.body.querySelector('.search-song-main')!
+    click(card)
+    await nextTick()
+    expect(card.props['aria-pressed']).toBe(true)
+    expect(doc.body.querySelector('.search-song-check')).toBeNull()
+    expect(startAudio).not.toHaveBeenCalled()
+
+    const play = doc.body.querySelector('.search-song-play')!
+    expect(play.props['aria-label']).toBe('Play Track 1 — Artist')
+    click(play)
+    await settlePlayback()
+    expect(controller.api.state.currentTrackId).toBe(1)
+    expect(controller.api.state.queue.map((song) => song.id)).toEqual([1, 2])
+  })
+
   it.each(['next', 'ended'] as const)(
     'keeps shuffle within all matched songs on %s',
     async (trigger) => {
@@ -195,7 +267,7 @@ describe('search result playback', () => {
       prepareSource.mockRejectedValueOnce(new Error('Audio file is unavailable'))
       playResult(kind)
       await settlePlayback()
-      expect(alert()).toBe('search.playbackFailed')
+      expect(alert()).toBe(en.search.playbackFailed)
       playResult(kind)
       await settlePlayback()
       expect(controller.api.state.isPlaying).toBe(true)
@@ -238,10 +310,10 @@ describe('search result playback', () => {
     for (const listener of libraryListeners) {
       listener({ reason: 'track-missing', trackIds: [2], filePaths: ['test/2.flac'] })
     }
-    await vi.waitFor(() => expect(doc.body.querySelector('h3')?.text).toBe('search.noResults'))
+    await vi.waitFor(() => expect(doc.body.querySelector('h3')?.text).toBe(en.search.noResults))
     finish()
     await settlePlayback()
-    expect(alert()).toBe('search.playbackFailed')
+    expect(alert()).toBe(en.search.playbackFailed)
   })
 
   it('shows a decoder startup error even when the start command resolves', async () => {
@@ -250,6 +322,6 @@ describe('search result playback', () => {
     })
     playResult('song')
     await settlePlayback()
-    expect(alert()).toBe('search.playbackFailed')
+    expect(alert()).toBe(en.search.playbackFailed)
   })
 })

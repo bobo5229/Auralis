@@ -69,6 +69,7 @@ const {
   activePath,
   primaryNavItems,
   isPrimaryNavActive,
+  getPrimaryNavCurrent,
   onRouteIntent,
   setPendingActive,
   setPendingActiveFromPointer,
@@ -128,6 +129,9 @@ const {
   submitRename,
   requestDelete,
 } = playlistActions
+const contextPlaylistKey = computed(() =>
+  playlistContextMenu.value ? getPlaylistKey(playlistContextMenu.value.item) : null,
+)
 const {
   pressedPlaylistKey,
   draggingPlaylistKey,
@@ -301,6 +305,7 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
             v-if="item.to === '/albums'"
             :rail="isRail"
             :active="isPrimaryNavActive(item.to)"
+            :current="getPrimaryNavCurrent(item.to)"
             :count="libraryStats.albumCount"
             :blocked="
               props.resizeDisabled ||
@@ -323,6 +328,7 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
             class="sidebar-link"
             :draggable="false"
             :aria-label="item.label"
+            :aria-current="getPrimaryNavCurrent(item.to)"
             :class="{
               'sidebar-link-with-count': item.count !== null,
               'sidebar-link-active': isPrimaryNavActive(item.to),
@@ -386,6 +392,7 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
             playlist.createdAt,
             playlist.updatedAt,
             activePath,
+            contextPlaylistKey === getPlaylistKey(playlist),
             pressedPlaylistKey === getPlaylistKey(playlist),
             draggingPlaylistKey === getPlaylistKey(playlist),
             hiddenPlaylistKey === getPlaylistKey(playlist),
@@ -404,6 +411,7 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
           :class="{
             'sidebar-link-with-count': true,
             'sidebar-link-active': activePath === getPlaylistPath(playlist),
+            'sidebar-link-context-target': contextPlaylistKey === getPlaylistKey(playlist),
             'smart-playlist-link-pressed': pressedPlaylistKey === getPlaylistKey(playlist),
             'smart-playlist-link-dragging': draggingPlaylistKey === getPlaylistKey(playlist),
             'sidebar-playlist-drag-origin': hiddenPlaylistKey === getPlaylistKey(playlist),
@@ -598,7 +606,7 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
       >
         <div
           ref="playlistContextPanel"
-          class="collection-context-menu library-context-menu frosted-context-menu fixed w-40"
+          class="collection-context-menu library-context-menu frosted-context-menu fixed min-w-40 w-max"
           role="menu"
           :aria-label="playlistContextMenu.item.name"
           style="visibility: hidden; overflow: auto"
@@ -673,7 +681,11 @@ function onSmartPlaylistCreated(playlist: SmartPlaylist): void {
                 </g>
               </svg>
             </span>
-            <span>{{ t(deletingPlaylist ? 'sidebar.confirmDelete' : 'sidebar.delete') }}</span>
+            <span class="playlist-delete-label">{{
+              deletingPlaylist
+                ? t('sidebar.confirmDelete', { name: deletingPlaylist.name })
+                : t('sidebar.delete')
+            }}</span>
           </button>
           <p v-if="deleteError" class="px-3 py-1 text-xs" role="alert">{{ t(deleteError) }}</p>
         </div>

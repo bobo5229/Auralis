@@ -77,6 +77,7 @@ function mountList() {
     ),
   )
   const focusedTrackId = ref<number | null>(null)
+  const onPlay = vi.fn()
   const app = renderer.createApp({
     render: () =>
       h(VirtualAlbumTrackList, {
@@ -87,6 +88,7 @@ function mountList() {
         isPlaying: false,
         selectedTrackId: null,
         focusedTrackId: focusedTrackId.value,
+        onPlay,
       }),
   })
   app.directive('tooltip', {})
@@ -105,7 +107,7 @@ function mountList() {
     listeners.get('scroll')?.()
     await nextTick()
   }
-  return { root, rows, scroll, focusedTrackId, tracks }
+  return { root, rows, scroll, focusedTrackId, tracks, onPlay }
 }
 
 describe('VirtualAlbumTrackList', () => {
@@ -133,6 +135,20 @@ describe('VirtualAlbumTrackList', () => {
     await nextTick()
     expect(view.rows().some((row) => row.props['data-track-id'] === 900)).toBe(false)
     expect(view.rows().find((row) => row.props['data-track-id'] === 901)?.props.tabindex).toBe(0)
+  })
+
+  it('plays the track behind the index button after scrolling to another disc', async () => {
+    const view = mountList()
+    await view.scroll(44 + 4800)
+    const row = view.rows().find((item) => item.props['data-track-id'] === 101)!
+    Object.assign(row, { focus: vi.fn() })
+    const button = row.parent!.children.find((child) =>
+      String(child.props.class).split(' ').includes('cover-track-play'),
+    )
+    expect(button).toBeDefined()
+    const click = button!.props.onClick as (event: MouseEvent) => void
+    click({ detail: 1 } as MouseEvent)
+    expect(view.onPlay).toHaveBeenCalledExactlyOnceWith(101)
   })
 
   it('updates rows and total geometry when a same-sized catalog snapshot changes discs', async () => {

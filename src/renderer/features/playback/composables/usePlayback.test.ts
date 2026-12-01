@@ -463,8 +463,9 @@ describe('usePlayback foreground request state', () => {
 
   it('keeps the scoped shuffle round and session when picking an upcoming song from the queue', async () => {
     const playback = await loadPlayback()
-    const { shellTestRenderer, ShellTestElement } =
+    const { shellTestRenderer, ShellTestElement, shellTestDocument } =
       await import('@renderer/testUtils/rendererTestHost')
+    vi.stubGlobal('document', shellTestDocument)
     const { default: PlaybackQueuePopover } =
       await import('@renderer/app/layout/PlaybackQueuePopover.vue')
     const album = [track(1), track(2), track(3)]
@@ -482,6 +483,16 @@ describe('usePlayback foreground request state', () => {
     popover.mount(root)
     try {
       Object.assign(root.querySelector('.queue-popover-scroll')!, { scrollTo: vi.fn() })
+      expect(root.querySelector('.queue-popover-section-label')?.text).toBe('player.currentTrack')
+      expect(root.querySelector('.queue-current-state')?.props['aria-label']).toBe(
+        'player.nowPlaying',
+      )
+      expect(root.querySelector('.playing-indicator')).not.toBeNull()
+      playback.pause()
+      await flushPromises()
+      expect(root.querySelector('.queue-current-state')?.props['aria-label']).toBe('player.paused')
+      expect(root.querySelector('.i-ph-pause-fill')).not.toBeNull()
+      expect(root.querySelector('.playing-indicator')).toBeNull()
       const upcoming = root.querySelectorAll('button.queue-item')
       expect(upcoming).toHaveLength(2)
       await (upcoming[0].props.onClick as () => Promise<void>)()

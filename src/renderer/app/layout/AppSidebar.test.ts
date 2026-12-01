@@ -12,6 +12,7 @@ import {
 import { useSidebarLayout } from '@renderer/features/appearance/composables/useSidebarLayout'
 
 const fixture = vi.hoisted(() => ({
+  translate: vi.fn<(key: string, params?: Record<string, unknown>) => string>((key) => key),
   startScan: vi.fn(async () => ({ jobId: 1 })),
   scanProgress: new Set<(event: LibraryScanProgress) => void>(),
   route: { path: '/songs', name: 'library', query: {}, hash: '', fullPath: '/songs' },
@@ -97,7 +98,7 @@ vi.mock('vue-router', async () => {
     },
   }
 })
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: 'zh-CN' }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: fixture.translate, locale: 'zh-CN' }) }))
 vi.mock('@vueuse/core', () => ({ useResizeObserver: vi.fn() }))
 vi.mock('@renderer/shared/diagnostics/rendererDiagnostics', () => ({
   rendererDiagnostics: { error: vi.fn(), warn: vi.fn() },
@@ -505,6 +506,8 @@ describe('AppSidebar navigation and data wiring', () => {
       dispatch(target, 'pointerdown', { button: 0, pointerId: 8, clientX: 10, clientY: 10 })
       await settle()
       expect(target.classList.contains('sidebar-link-active')).toBe(true)
+      expect(target.props['aria-current']).toBeUndefined()
+      expect(navigation('/songs').props['aria-current']).toBe('page')
       window.dispatchEvent(
         Object.assign(new Event(name), { pointerId: 8, clientX: 20, clientY: 20 }),
       )
@@ -512,6 +515,24 @@ describe('AppSidebar navigation and data wiring', () => {
       await settle()
       expect(target.classList.contains('sidebar-link-active')).toBe(false)
       expect(navigation('/songs').classList.contains('sidebar-link-active')).toBe(true)
+    },
+  )
+
+  it.each([
+    ['/search', '/search', '/albums'],
+    ['/albums', '/albums', '/search'],
+  ])(
+    'exposes the confirmed navigation for album details opened from %s',
+    async (returnTo, current, other) => {
+      fixture.route.path = '/albums/detail'
+      fixture.route.name = 'album-detail'
+      fixture.route.query = { returnTo }
+      await mount()
+
+      expect(navigation(current).classList.contains('sidebar-link-active')).toBe(true)
+      expect(navigation(current).props['aria-current']).toBe('location')
+      expect(navigation(other).classList.contains('sidebar-link-active')).toBe(false)
+      expect(navigation(other).props['aria-current']).toBeUndefined()
     },
   )
 
@@ -680,6 +701,19 @@ describe('AppSidebar playlist operations', () => {
     expect(doc.activeElement).toBe(row('smart:1'))
   })
 
+  it('marks the context target while keeping the current playlist active', async () => {
+    fixture.route.path = '/playlists/1'
+    await mount()
+    await openContext('smart:1')
+    expect(row('playlist:1').classList.contains('sidebar-link-active')).toBe(true)
+    expect(row('playlist:1').classList.contains('sidebar-link-context-target')).toBe(false)
+    expect(row('smart:1').classList.contains('sidebar-link-context-target')).toBe(true)
+    escape()
+    await settle()
+    expect(row('smart:1').classList.contains('sidebar-link-context-target')).toBe(false)
+    expect(row('playlist:1').classList.contains('sidebar-link-active')).toBe(true)
+  })
+
   it('requires two delete presses, retains failures, and removes only the selected kind', async () => {
     await mount()
     let menu = await openContext('playlist:1')
@@ -690,6 +724,7 @@ describe('AppSidebar playlist operations', () => {
     expect(
       button.querySelectorAll('span').some((node) => node.text === 'sidebar.confirmDelete'),
     ).toBe(true)
+    expect(fixture.translate).toHaveBeenCalledWith('sidebar.confirmDelete', { name: 'playlist 1' })
     fixture.delete.mockRejectedValueOnce(new Error('delete failed'))
     dispatch(button, 'click')
     await settle()

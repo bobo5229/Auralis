@@ -83,6 +83,7 @@ vi.mock('@renderer/shared/ipc/client', () => ({
 vi.mock('@vueuse/core', async () => {
   const { ref } = await import('vue')
   return {
+    useWindowFocus: () => ref(true),
     useElementSize: (target: { value: unknown }) => {
       const height = ref(600)
       const width = ref(900)
@@ -346,6 +347,12 @@ describe('most played magazine', () => {
     expect(doc.body.querySelectorAll('.song-play-count-number')).toHaveLength(3)
     for (let id = 1; id <= 6; id++)
       expect(doc.body.querySelectorAll(`[data-track-id="${id}"]`)).toHaveLength(1)
+    for (const id of [1, 4]) {
+      fire(row(id), 'onClick')
+      await nextTick()
+      expect(row(id).props['aria-pressed']).toBe(true)
+      expect(fixture.play).not.toHaveBeenCalled()
+    }
     fire(row(2), 'onDblclick')
     expect(fixture.play).toHaveBeenCalledWith(fixture.tracks, 2, { shufflePool: fixture.tracks })
     row(3).focus()
@@ -693,6 +700,100 @@ describe('LibraryPage focus wiring', () => {
     expect(row(1).props['aria-pressed']).toBe(false)
     expect(row(2).props['aria-pressed']).toBe(true)
   })
+  it.each([
+    ['library', 'flat'],
+    ['library', 'cover'],
+    ['playlist', 'flat'],
+    ['playlist', 'cover'],
+    ['smart-playlist', 'flat'],
+    ['smart-playlist', 'cover'],
+  ] as const)(
+    'keeps selection separate from playback and plays the scoped queue once in %s %s rows',
+    async (scope, mode) => {
+      fixture.tracks.push({ ...track(4), albumArtist: 'Other artist' })
+      const scoped = scope !== 'library'
+      const queue = scoped
+        ? [fixture.tracks[2], fixture.tracks[0], fixture.tracks[1]]
+        : fixture.tracks
+      const shufflePool = scoped ? queue : undefined
+      if (scope === 'library') {
+        storage.set('auralis-library-view-mode', mode)
+      } else {
+        fixture.route = {
+          name: scope,
+          fullPath: `/${scope}s/1`,
+          params: { id: '1' },
+          query: {},
+        }
+        const playlist = {
+          id: 1,
+          name: 'Mix',
+          viewMode: mode,
+          sortOrder: 0,
+          createdAt: '',
+          updatedAt: '',
+        }
+        if (scope === 'playlist') {
+          vi.spyOn(playlistCatalogClient, 'getPlaylistDetail').mockResolvedValue({
+            playlist,
+            tracks: queue,
+          })
+        } else {
+          vi.spyOn(playlistCatalogClient, 'getSmartPlaylistDetail').mockResolvedValue({
+            playlist: {
+              ...playlist,
+              rule: { conditions: [{ field: 'albumArtist', value: 'Artist' }] },
+            },
+            tracks: queue,
+          })
+        }
+      }
+      fixture.state.currentTrackId = 1
+      fixture.state.isPlaying = true
+      await mount()
+      const indicatorCell = mode === 'flat' ? '.song-cover' : '.cover-track-index'
+      const indicator = (id: number) =>
+        row(id).querySelector(indicatorCell)!.querySelector('.playing-indicator')
+      fire(row(2), 'onClick')
+      await nextTick()
+      expect(row(2).props['aria-pressed']).toBe(true)
+      expect(indicator(1)).toBeTruthy()
+      expect(indicator(2)).toBeNull()
+      expect(fixture.play).not.toHaveBeenCalled()
+
+      fire(row(3), 'onClick')
+      await nextTick()
+      const button = row(2).parent!.querySelector(
+        mode === 'flat' ? '.song-cover-play' : '.cover-track-play',
+      )!
+      function clickPlayButton(name: 'onClick' | 'onDblclick', detail: number) {
+        const stopPropagation = vi.fn()
+        for (let node: ShellTestElement | null = button; node; node = node.parent) {
+          fire(node, name, { currentTarget: node, target: button, detail, stopPropagation })
+          if (stopPropagation.mock.calls.length) break
+        }
+      }
+      button.focus()
+      clickPlayButton('onClick', 1)
+      await nextTick()
+      expect(fixture.play).toHaveBeenCalledExactlyOnceWith(queue, 2, { shufflePool })
+      expect(row(2).props['aria-pressed']).toBe(true)
+      expect(doc.activeElement).toBe(row(2))
+      clickPlayButton('onClick', 2)
+      clickPlayButton('onDblclick', 2)
+      expect(fixture.play).toHaveBeenCalledTimes(1)
+      fixture.state.currentTrackId = 2
+      await nextTick()
+      expect(indicator(2)).toBeTruthy()
+      expect(indicator(1)).toBeNull()
+
+      fire(row(3), 'onDblclick')
+      await nextTick()
+      expect(fixture.play).toHaveBeenCalledTimes(2)
+      expect(fixture.play).toHaveBeenLastCalledWith(queue, 3, { shufflePool })
+      expect(row(3).props['aria-pressed']).toBe(true)
+    },
+  )
   it('updates the real cover row focus and plays the full queue on Enter', async () => {
     storage.set('auralis-library-view-mode', 'cover')
     await mount()

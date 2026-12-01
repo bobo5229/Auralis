@@ -97,14 +97,20 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
       const index = await indexFor(source)
       if (!index || !current()) return
       const { records, albumRecords } = index
-      const foundSongs: TrackListItem[] = []
+      const exactTitleMatches: TrackListItem[] = []
+      const otherSongMatches: TrackListItem[] = []
       const foundAlbums: AlbumSummary[] = []
       for (let i = 0; i < records.length; i++) {
         if (i % 512 === 0) {
           await yieldTask()
           if (!current()) return
         }
-        if (matchesCatalogRecord(records[i], normalized)) foundSongs.push(source[i])
+        const record = records[i]
+        if (record.title === normalized || record.titleDisplayKeys?.includes(normalized)) {
+          exactTitleMatches.push(source[i])
+        } else if (matchesCatalogRecord(record, normalized)) {
+          otherSongMatches.push(source[i])
+        }
       }
       for (let i = 0; i < albumRecords.length; i++) {
         if (i % 512 === 0) {
@@ -115,7 +121,7 @@ export function useCatalogSearch(tracks: Readonly<Ref<TrackListItem[]>>, query: 
           foundAlbums.push(albumRecords[i].album)
       }
       if (current()) {
-        songs.value = foundSongs
+        songs.value = exactTitleMatches.concat(otherSongMatches)
         albums.value = foundAlbums
       }
     } catch {

@@ -91,9 +91,7 @@ function mountRows(component: Component, trackPatch: Partial<TrackListItem> = {}
   const selectedId = ref<number | null>(null)
   const focusedId = ref<number | null>(null)
   const play = vi.fn()
-  const contextMenu = vi.fn((id: number) => {
-    selectedId.value = id
-  })
+  const contextMenu = vi.fn()
   const app = renderer.createApp({
     render: () =>
       h(
@@ -130,7 +128,7 @@ function mountRows(component: Component, trackPatch: Partial<TrackListItem> = {}
   const container = node()
   app.mount(container)
   cleanups.push(() => app.unmount())
-  const rows = container.children[0].children
+  const rows = container.children[0].children.map((entry) => entry.children[0])
   function fire(index: number, name: string, event = {}) {
     const handler = rows[index].props[name] as (event: object) => void
     handler?.(event)
@@ -201,32 +199,26 @@ describe.each([
     },
   )
 
-  it('does not handle a single click', async () => {
+  it('selects a row on a single click without starting playback', async () => {
     const view = mountRows(component)
-    const focus = vi.fn()
-    view.fire(1, 'onClick', { currentTarget: { focus } })
+    view.fire(1, 'onClick')
     await nextTick()
-    expect(view.rows[1].props.onClick).toBeUndefined()
-    expect(focus).not.toHaveBeenCalled()
-    expect(view.focusedId.value).toBeNull()
-    expect(view.selectedId.value).toBeNull()
-    expect(view.rows[1].props.tabindex).toBe(-1)
-    expect(view.rows[1].props['aria-pressed']).toBe(false)
+    expect(view.rows[1].props['aria-pressed']).toBe(true)
+    expect(view.rows[0].props['aria-pressed']).toBe(false)
     expect(view.play).not.toHaveBeenCalled()
   })
 
-  it('preserves right-click selection when another row is clicked', async () => {
+  it('keeps the selected track when another row opens its context menu', async () => {
     const view = mountRows(component)
     const event = { preventDefault: vi.fn() }
+    view.fire(1, 'onClick')
     view.fire(0, 'onContextmenu', event)
-    view.fire(1, 'onClick', { currentTarget: { focus: vi.fn() } })
     await nextTick()
     expect(event.preventDefault).toHaveBeenCalled()
     expect(view.contextMenu).toHaveBeenCalledWith(1, event, 'pointer')
-    expect(view.selectedId.value).toBe(1)
-    expect(view.focusedId.value).toBeNull()
-    expect(view.rows[0].props['aria-pressed']).toBe(true)
-    expect(view.rows[1].props['aria-pressed']).toBe(false)
+    expect(view.selectedId.value).toBe(2)
+    expect(view.rows[0].props['aria-pressed']).toBe(false)
+    expect(view.rows[1].props['aria-pressed']).toBe(true)
   })
 
   it('preserves space selection and Enter playback', () => {
@@ -239,13 +231,12 @@ describe.each([
     expect(view.play).toHaveBeenCalledExactlyOnceWith(2)
   })
 
-  it('plays on double-click without selecting during its two clicks', () => {
+  it('plays once on double-click after selecting the track', () => {
     const view = mountRows(component)
-    const event = { currentTarget: { focus: vi.fn() } }
-    view.fire(1, 'onClick', event)
-    expect(view.selectedId.value).toBeNull()
-    view.fire(1, 'onClick', event)
-    expect(view.selectedId.value).toBeNull()
+    view.fire(1, 'onClick')
+    view.fire(1, 'onClick')
+    expect(view.selectedId.value).toBe(2)
+    expect(view.play).not.toHaveBeenCalled()
     view.fire(1, 'onDblclick')
     expect(view.play).toHaveBeenCalledExactlyOnceWith(2)
   })

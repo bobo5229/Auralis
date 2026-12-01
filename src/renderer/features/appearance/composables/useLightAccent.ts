@@ -44,6 +44,7 @@ function applyLightAccent(): void {
   rootStyle.setProperty('--auralis-light-accent', resolution.value.display)
   rootStyle.setProperty('--auralis-light-accent-soft', resolution.value.soft)
   rootStyle.setProperty('--auralis-light-on-accent', resolution.value.onAccent)
+  rootStyle.setProperty('--auralis-light-on-selection', resolution.value.onSelection)
 }
 
 function persistLightAccent(): void {

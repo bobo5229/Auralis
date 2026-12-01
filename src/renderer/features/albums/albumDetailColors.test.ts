@@ -84,6 +84,7 @@ describe('album detail colors', () => {
       expect(getContrastRatio(c.mainMuted, c.main)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.mainFaint, c.main)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.sideText, c.side)).toBeGreaterThanOrEqual(4.5)
+      expect(getContrastRatio(c.sideSelectionText, c.sideSelection)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.sideMuted, c.side)).toBeGreaterThanOrEqual(4.5)
       expect(getContrastRatio(c.sideFaint, c.side)).toBeGreaterThanOrEqual(4.5)
       if (getRelativeLuminance(source) > 0.01) {

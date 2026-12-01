@@ -71,15 +71,33 @@ async function assertSelectionContrast(
   renderer: WebContents,
   selector: string,
   textSelectors: string[] = [],
+  requireOpaque = true,
 ): Promise<void> {
   await renderer.executeJavaScript(`(() => {
     const item = document.querySelector(${JSON.stringify(selector)})
     if (!item) throw new Error('Missing selected item: ' + ${JSON.stringify(selector)})
     const style = getComputedStyle(item)
-    const channels = (color) => (color.match(/[0-9.]+/g) ?? []).map(Number)
-    const bg = channels(style.backgroundColor)
-    if (bg.length !== 3) throw new Error('The selected surface is translucent: ' + style.backgroundColor)
-    const luminance = (rgb) => rgb.reduce((total, value, index) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    const pixel = () => Array.from(context.getImageData(0, 0, 1, 1).data)
+    const fill = (color) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+    }
+    if (${requireOpaque}) {
+      fill(style.backgroundColor)
+      if (pixel()[3] !== 255) throw new Error('The selected surface is translucent: ' + style.backgroundColor)
+    } else {
+      const layers = []
+      for (let ancestor = item; ancestor; ancestor = ancestor.parentElement) {
+        layers.unshift(getComputedStyle(ancestor).backgroundColor)
+      }
+      layers.forEach(fill)
+    }
+    const bg = pixel()
+    if (bg[3] !== 255) throw new Error('The selected surface has no opaque backdrop')
+    const luminance = (rgb) => rgb.slice(0, 3).reduce((total, value, index) => {
       const channel = value / 255
       const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
       return total + [0.2126, 0.7152, 0.0722][index] * linear
@@ -91,10 +109,12 @@ async function assertSelectionContrast(
     })]
     for (const element of text) {
       const color = getComputedStyle(element).color
-      const fg = channels(color)
+      context.clearRect(0, 0, 1, 1)
+      fill(color)
+      const fg = pixel()
       const levels = [luminance(bg), luminance(fg)]
       const contrast = (Math.max(...levels) + 0.05) / (Math.min(...levels) + 0.05)
-      if (fg.length !== 3 || contrast < 4.5) {
+      if (fg[3] !== 255 || contrast < 4.5) {
         throw new Error('Low selected contrast: ' + element.className + ' ' + color + ' / ' + style.backgroundColor)
       }
     }
@@ -1008,10 +1028,12 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
         ) {
           throw new Error(`Later window startup did not skip splash: ${JSON.stringify(probe)}`)
         }
-        await assertSelectionContrast(laterWindow.webContents, '.sidebar-link-active', [
-          '.sidebar-link-icon',
-          '.sidebar-link-label',
-        ])
+        await assertSelectionContrast(
+          laterWindow.webContents,
+          '.sidebar-link-active',
+          ['.sidebar-link-icon', '.sidebar-link-label'],
+          false,
+        )
         await laterWindow.webContents.executeJavaScript(`window.location.hash = '#/search'`)
         await waitFor('light theme search categories', () =>
           laterWindow.webContents.executeJavaScript(
@@ -1095,9 +1117,12 @@ async function runChecks(mainWindow: BrowserWindow): Promise<SmokeResult> {
 
     await record('selected song text is readable on an opaque fill', async () => {
       const renderer = mainWindow.webContents
-      await renderer.executeJavaScript(`document.querySelector('.song-row')?.dispatchEvent(
-        new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
-      )`)
+      mainWindow.focus()
+      await renderer.executeJavaScript(`(() => {
+        const row = document.querySelector('.song-row')
+        row?.focus()
+        row?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+      })()`)
       await waitFor('selected song row', () =>
         renderer.executeJavaScript(`Boolean(document.querySelector('.song-row--selected'))`),
       )

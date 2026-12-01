@@ -82,6 +82,21 @@ it('matches album artists in both categories and keeps same-name albums separate
   expect(result.albums.value.map((album) => album.albumArtist)).toEqual(['Alpha'])
   expect(result.songs.value.map((song) => song.id)).toEqual([1])
 })
+it('ranks exact original and displayed song titles first while preserving order in both groups', async () => {
+  const result = setup(
+    [
+      track(1, { album: '看着你' }),
+      track(2, { title: '看著你', album: '看着你' }),
+      track(3, { title: '看着你 (Live)' }),
+      track(4, { artist: '看著你' }),
+      track(5, { title: '看着你' }),
+    ],
+    '看着你',
+  )
+  await settle()
+  expect(result.songs.value.map((song) => song.id)).toEqual([2, 5, 1, 3, 4])
+  expect(result.albums.value.map((album) => album.title)).toEqual(['看着你'])
+})
 it('commits only the latest query and latest snapshot', async () => {
   const result = setup([track(1)], 'Song 1')
   await nextTick()

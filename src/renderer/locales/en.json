@@ -11,6 +11,10 @@
     "failed": "Could not search your library. Try again.",
     "playbackFailed": "Could not start playback. Check the audio file and try again.",
     "noResults": "No matching results",
+    "noSongs": "No matching songs",
+    "noAlbums": "No matching albums",
+    "viewMatchingSongs": "View {count} matching song | View {count} matching songs",
+    "viewMatchingAlbums": "View {count} matching album | View {count} matching albums",
     "viewAll": "View all",
     "more": "Show more ({count} remaining)",
     "openAlbum": "Open album"
@@ -86,7 +90,7 @@
       "switchToLightTheme": "Switch to light theme",
       "switchToDarkTheme": "Switch to dark theme"
     },
-    "confirmDelete": "Confirm deletion",
+    "confirmDelete": "Delete “{name}”",
     "deleteFailed": "Could not delete the playlist. Try again."
   },
   "settings": {
@@ -379,6 +383,8 @@
     "fullscreen": "Open fullscreen player",
     "queueEmpty": "Your play queue is empty",
     "nowPlaying": "Now playing",
+    "currentTrack": "Current track",
+    "paused": "Paused",
     "upNext": "Up next",
     "playTrack": "Play {title}",
     "unknownTrack": "Unknown track",

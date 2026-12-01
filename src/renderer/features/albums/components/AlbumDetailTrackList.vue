@@ -134,6 +134,7 @@ function formatDisplayArtist(artist: string | null | undefined): string {
           :aria-current="presentation.current ? 'true' : undefined"
           :data-track-id="track.id"
           type="button"
+          @click="$event.detail === 0 && emit('play', track.id)"
           @dblclick="emit('play', track.id)"
         >
           <span class="album-detail-track-number" aria-hidden="true">

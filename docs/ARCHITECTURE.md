@@ -291,7 +291,7 @@ npm.cmd run pack
 npm.cmd run dist
 ```
 
-测试分为两个 Vitest 执行通道，并由 `npm.cmd test` 统一编排：
+`npm.cmd test` 先运行两个 Vitest 通道，再执行专项检查。
 
 - `test:unit` 在普通 Node.js 进程中执行 `src/**/*.test.ts`，明确排除
   `src/**/*.native.test.ts`，适合纯状态、索引、搜索、几何与不加载 Electron ABI 原生模块的
@@ -299,16 +299,16 @@ npm.cmd run dist
 - `test:native` 由 Electron 启动 `scripts/run-electron-vitest.mjs`，再按
   `vitest.native.config.ts` 执行 `src/**/*.native.test.ts`。数据库迁移、扫描服务、音频协议和
   封面缓存等需要 `better-sqlite3` 的测试在这里运行，不能用普通 Node ABI 的执行结果替代。
-- `test:library-scope` 检查 Library 视觉样式的所有者作用域，防止跨页面污染。
+
+专项检查覆盖曲库样式作用域（`test:library-scope`）和工作区清理工具（`test:workspace-cleanup`）。
 
 检查范围与独立验收条件统一遵循[风险与验收](rules/validation.md)。以上命令是可用入口，
 不构成每次任务的固定清单；按改动影响选择定向测试、类型检查、lint、构建或实际运行。
 原生测试执行前按[环境与操作](rules/environment.md)确认 ABI 匹配，需要时运行
 `npm.cmd run rebuild:native`。
 
-`build` 已经把 `typecheck` 作为前置步骤；CI 因此在完整测试和 lint 后直接运行 `build`，同时
-完成类型检查和生产构建，避免重复执行同一轮类型检查。`lint` 的 pre-script 也会先检查 locale
-键，`build` 的 pre-script 会生成繁体中文资源并再次校验 locale。
+`build` 包含类型检查。各命令及钩子见 [package.json](../package.json)，自动验证的执行顺序见
+[Windows CI](../.github/workflows/windows-ci.yml)。
 
 `format` 会写入整个仓库，应在运行后检查变更范围。
 
@@ -352,7 +352,6 @@ npm.cmd run dist
 - Renderer 的业务错误已接入本地结构化诊断；新增诊断必须继续经过字段限制与脱敏，不能直接
   输出媒体路径、任意 URL 或大对象，也不能借此引入遥测上传。
 - `src/main/ipc/registerIpcHandlers.ts` 同时负责依赖组装和大量 handler，体积与耦合较高。
-- `src/main/database/schema.ts` 是长期顺序迁移文件且多次重建同一 view；不能改写早期 migration。
 - 数据库是同步 `better-sqlite3`；大查询或大事务放在主线程会造成界面卡顿。
 - 文件监听包含去抖、稳定性重试、暂时错误、缺失确认和移动匹配；
   网络盘、批量重命名和编辑器原子写入很容易触发竞态。

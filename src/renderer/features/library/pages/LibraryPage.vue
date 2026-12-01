@@ -3,6 +3,7 @@ import ArtistLetterIndex from '@renderer/shared/components/ArtistLetterIndex.vue
 import { currentArtistLetter, visibleIndex } from '@renderer/shared/artistIndexPosition'
 import { buildArtistAnchors, resolveIndexArtist } from '@shared/utils/artistIndex'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useWindowFocus } from '@vueuse/core'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import type { TrackListItem } from '@shared/types/libraryScan'
@@ -46,6 +47,7 @@ const hasPageParameters = computed(() => pageParameters?.context.value?.kind ===
 
 const playback = usePlayback()
 const { selectedTrackId, selectTrack } = useLibraryTrackSelection()
+const isWindowFocused = useWindowFocus()
 const route = useRoute()
 const router = useRouter()
 const instanceRouteName = route.name
@@ -648,6 +650,7 @@ onBeforeUnmount(() => {
           ref="scrollRef"
           tabindex="-1"
           class="library-list-scroll main-page-scroll flex-1 overflow-auto pb-[var(--auralis-playbar-safe-area)] outline-none"
+          :data-window-focused="isWindowFocused"
           :class="{ 'artist-index-scroll': librarySurfaceKind === 'library' }"
           @scroll="indexScrollTop = ($event.target as HTMLElement).scrollTop"
         >

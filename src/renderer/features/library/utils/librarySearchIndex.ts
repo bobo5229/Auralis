@@ -52,6 +52,7 @@ function createLibrarySearchIndexBuilder(): LibrarySearchIndexBuilder {
 
   return {
     append(track) {
+      const titleKeys = displayKeys(track.title)
       const originals = new Set([
         normalizeCached(track.title),
         normalizeCached(track.artist),
@@ -63,7 +64,7 @@ function createLibrarySearchIndexBuilder(): LibrarySearchIndexBuilder {
       const displayAliases = Object.freeze(
         [
           ...new Set([
-            ...displayKeys(track.title),
+            ...titleKeys,
             ...displayKeys(track.artist, true),
             ...displayKeys(track.albumArtist, true),
             ...displayKeys(track.album),
@@ -73,6 +74,7 @@ function createLibrarySearchIndexBuilder(): LibrarySearchIndexBuilder {
       records.push(
         Object.freeze({
           title: normalizeCached(track.title),
+          ...(titleKeys.length > 1 ? { titleDisplayKeys: titleKeys } : {}),
           artist: normalizeCached(track.artist),
           artistParts: normalizeArtistParts(track.artist),
           albumArtist: normalizeCached(track.albumArtist),

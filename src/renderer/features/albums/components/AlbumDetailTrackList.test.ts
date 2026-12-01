@@ -126,6 +126,19 @@ it.each([1, 8, 10, 12, 1000])(
     expect(onPlay).toHaveBeenCalledWith(count)
   },
 )
+it('activates a focused track once and reserves pointer playback for double-click', () => {
+  const { rows, onPlay } = mountList(2)
+  const click = rows[1].props.onClick as (event: { detail: number }) => void
+  click({ detail: 1 })
+  click({ detail: 2 })
+  expect(onPlay).not.toHaveBeenCalled()
+  ;(rows[1].props.onDblclick as () => void)()
+  expect(onPlay).toHaveBeenCalledExactlyOnceWith(2)
+  onPlay.mockClear()
+  click({ detail: 0 })
+  expect(onPlay).toHaveBeenCalledExactlyOnceWith(2)
+})
+
 it('starts capping at the seventeenth track with the chosen sixteen-row limit', async () => {
   const short = mountList(16, 16)
   const long = mountList(17, 16)

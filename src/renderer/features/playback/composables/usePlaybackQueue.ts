@@ -28,6 +28,8 @@ export function usePlaybackQueue() {
 
   return {
     currentTrack,
+    isPlaying: computed(() => playback.state.isPlaying),
+    isPlaybackPending: playback.isPlaybackPending,
     currentIndex,
     upcomingTracks,
     isQueueEmpty,

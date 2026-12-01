@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TrackListItem } from '@shared/types/libraryScan'
 import PlayingIndicator from '@renderer/features/appearance/components/PlayingIndicator.vue'
+import TrackRowPlayButton from './TrackRowPlayButton.vue'
 import { formatDuration } from '@renderer/shared/media/formatDuration'
 import { formatBitrate } from '../utils/formatBitrate'
 import { isMultiValueArtist } from '@renderer/shared/media/formatArtist'
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   openContextMenu: [trackId: number, event: MouseEvent, openReason?: 'pointer' | 'keyboard']
 }>()
 const { t } = useI18n()
+const rowElement = ref<HTMLElement | null>(null)
 const { songText, songValues } = useChineseTextDisplay()
 const titleDisplay = computed(() =>
   formatMetadataDisplay(songText(props.track.title), t('library.missing.title')),
@@ -60,83 +62,119 @@ function onKeyDown(event: KeyboardEvent): void {
 
 <template>
   <div
-    class="cover-track-row auralis-track-row-divider"
+    class="cover-track-entry auralis-track-row-divider"
     :class="{
-      'cover-track-row--playing': nowPlaying,
-      'library-track-context-selected': contextSelected,
-      'cover-track-row--single-line': !isMultiValueArtist(track.artist),
-      'cover-track-row--disc-end': discEnd,
+      'cover-track-entry--highlighted': selected || contextSelected,
+      'cover-track-entry--disc-end': discEnd,
     }"
-    :data-track-id="track.id"
-    role="button"
-    :tabindex="focused ? 0 : -1"
-    :aria-pressed="selected"
-    :aria-current="nowPlaying ? 'true' : undefined"
-    :aria-label="
-      t('library.a11y.songRow', {
-        index: index + 1,
-        title: titleDisplay.text,
-        artist: songValues(track.artist),
-      })
-    "
-    @dblclick="emit('play', track.id)"
-    @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
-    @keydown="onKeyDown"
-    @focus="emit('focus', track.id)"
   >
-    <span class="auralis-track-focus-marker" aria-hidden="true"></span>
-    <span class="cover-track-index block w-full">
-      <span
-        class="cover-track-number block w-full text-center text-xs text-[var(--auralis-text-muted)] tabular-nums select-none"
-        :class="{ 'cover-track-index__number--hidden': nowPlaying }"
-      >
-        {{
-          track.trackNo == null ? (nowPlaying ? '00' : '') : String(track.trackNo).padStart(2, '0')
-        }}
-      </span>
-      <PlayingIndicator v-if="nowPlaying" class="cover-track-bars" :playing="isPlaying" />
-    </span>
-    <div class="cover-track-info min-w-0 flex flex-col overflow-hidden max-h-full">
-      <span
-        v-tooltip.overflow="titleDisplay.text"
-        class="cover-track-title truncate text-sm leading-5 text-[var(--auralis-text)]"
-        >{{ titleDisplay.text }}</span
-      >
-      <span
-        v-if="isMultiValueArtist(track.artist)"
-        v-tooltip.overflow="songValues(track.artist)"
-        class="cover-track-artist-line truncate text-xs leading-[18px] text-[var(--auralis-text-faint)]"
-        >{{ songValues(track.artist) }}</span
-      >
-    </div>
-    <span
-      v-tooltip.overflow="songValues(track.genre)"
-      class="cover-track-genre truncate text-left text-xs text-[var(--auralis-text-muted)] min-w-0"
-      >{{ songValues(track.genre) }}</span
+    <div
+      ref="rowElement"
+      class="cover-track-row"
+      :class="{
+        'library-track-context-selected': contextSelected,
+        'cover-track-row--single-line': !isMultiValueArtist(track.artist),
+      }"
+      :data-track-id="track.id"
+      role="button"
+      :tabindex="focused ? 0 : -1"
+      :aria-pressed="selected"
+      :aria-current="nowPlaying ? 'true' : undefined"
+      :aria-label="
+        t('library.a11y.songRow', {
+          index: index + 1,
+          title: titleDisplay.text,
+          artist: songValues(track.artist),
+        })
+      "
+      @click="emit('select', track.id)"
+      @dblclick="emit('play', track.id)"
+      @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
+      @keydown="onKeyDown"
+      @focus="emit('focus', track.id)"
     >
-    <div class="cover-track-technical min-w-0 flex flex-col text-right tabular-nums">
+      <span class="cover-track-index block w-full">
+        <span
+          class="cover-track-number block w-full text-center text-xs text-[var(--auralis-text-muted)] tabular-nums select-none"
+          :class="{ 'cover-track-index__number--hidden': nowPlaying }"
+        >
+          {{
+            track.trackNo == null
+              ? nowPlaying
+                ? '00'
+                : ''
+              : String(track.trackNo).padStart(2, '0')
+          }}
+        </span>
+        <PlayingIndicator v-if="nowPlaying" class="cover-track-bars" :playing="isPlaying" />
+      </span>
+      <div class="cover-track-info min-w-0 flex flex-col overflow-hidden max-h-full">
+        <span
+          v-tooltip.overflow="titleDisplay.text"
+          class="cover-track-title truncate text-sm leading-5 text-[var(--auralis-text)]"
+          >{{ titleDisplay.text }}</span
+        >
+        <span
+          v-if="isMultiValueArtist(track.artist)"
+          v-tooltip.overflow="songValues(track.artist)"
+          class="cover-track-artist-line truncate text-xs leading-[18px] text-[var(--auralis-text-faint)]"
+          >{{ songValues(track.artist) }}</span
+        >
+      </div>
       <span
-        v-tooltip.overflow="formatDuration(track.durationSeconds)"
-        class="cover-track-duration min-w-0 truncate text-xs text-[var(--auralis-text-muted)]"
-        >{{ formatDuration(track.durationSeconds) }}</span
+        v-tooltip.overflow="songValues(track.genre)"
+        class="cover-track-genre truncate text-left text-xs text-[var(--auralis-text-muted)] min-w-0"
+        >{{ songValues(track.genre) }}</span
       >
-      <span
-        v-tooltip.overflow="formatBitrate(track.bitrateBps)"
-        class="cover-track-bitrate auralis-type-caption min-w-0 truncate text-[var(--auralis-text-faint)]"
-        >{{ formatBitrate(track.bitrateBps) }}</span
-      >
+      <div class="cover-track-technical min-w-0 flex flex-col text-right tabular-nums">
+        <span
+          v-tooltip.overflow="formatDuration(track.durationSeconds)"
+          class="cover-track-duration min-w-0 truncate text-xs text-[var(--auralis-text-muted)]"
+          >{{ formatDuration(track.durationSeconds) }}</span
+        >
+        <span
+          v-tooltip.overflow="formatBitrate(track.bitrateBps)"
+          class="cover-track-bitrate auralis-type-caption min-w-0 truncate text-[var(--auralis-text-faint)]"
+          >{{ formatBitrate(track.bitrateBps) }}</span
+        >
+      </div>
     </div>
+    <TrackRowPlayButton
+      class="cover-track-play"
+      :focused="focused"
+      :row-element="rowElement"
+      :label="
+        t('player.playTrack', { title: titleDisplay.text + ' — ' + songValues(track.artist) })
+      "
+      @play="emit('play', track.id)"
+      @contextmenu.prevent="emit('openContextMenu', track.id, $event, 'pointer')"
+    />
   </div>
 </template>
 
 <style scoped src="../../../shared/styles/trackRowDivider.css"></style>
 
 <style scoped>
+.cover-track-entry {
+  position: relative;
+  --cover-track-index-width: 40px;
+  --cover-track-padding-inline: 12px;
+}
+
+.cover-track-row {
+  grid-template-columns: var(--cover-track-index-width) minmax(0, 1.4fr) minmax(110px, 1fr) 80px;
+  padding-inline: var(--cover-track-padding-inline);
+}
+
 @container (max-width: 400px) {
+  .cover-track-entry {
+    --cover-track-index-width: 32px;
+    --cover-track-padding-inline: 8px;
+  }
+
   .cover-track-row {
-    grid-template-columns: 32px minmax(0, 1fr) 64px;
+    grid-template-columns: var(--cover-track-index-width) minmax(0, 1fr) 64px;
     column-gap: 8px;
-    padding-inline: 8px;
   }
 
   .cover-track-genre {
@@ -219,33 +257,71 @@ function onKeyDown(event: KeyboardEvent): void {
   left: 50%;
   width: 14px;
   height: 14px;
-  color: var(--auralis-song-row-now-playing-title);
+  color: var(--auralis-selection-indicator);
   pointer-events: none;
   user-select: none;
   transform: translate(-50%, -50%);
 }
-.cover-track-row[aria-pressed='true']:not(.library-track-context-selected) .cover-track-bars {
-  color: var(--auralis-selection-fg);
+
+.cover-track-play {
+  position: absolute;
+  inset-inline-start: var(--cover-track-padding-inline);
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: var(--cover-track-index-width);
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--auralis-text);
+  font-size: 16px;
+  cursor: pointer;
+  opacity: 0;
 }
 
-.cover-track-row::before,
-.cover-track-row--disc-end::after {
+.cover-track-row[aria-pressed='true']:not(.library-track-context-selected) + .cover-track-play {
+  color: var(--library-selected-track-fg);
+}
+
+.cover-track-entry:hover > .cover-track-play,
+.cover-track-play:focus-visible {
+  opacity: 1;
+}
+
+.cover-track-play:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.cover-track-entry:is(:hover, :has(> .cover-track-play:focus-visible)) .cover-track-index {
+  visibility: hidden;
+}
+
+.cover-track-entry:hover
+  > :where(.cover-track-row:not([aria-pressed='true'], .library-track-context-selected)) {
+  background-color: var(--auralis-control-hover-bg);
+}
+
+.cover-track-entry::before,
+.cover-track-entry--disc-end::after {
   content: '';
 }
 
-.cover-track-row::before {
+.cover-track-entry::before {
   top: 0;
 }
 
-.cover-track-row--disc-end::after {
+.cover-track-entry--disc-end::after {
   bottom: 0;
 }
 
 /* 相邻分割线由下一行绘制；首尾边界也随悬停、选择或菜单目标状态隐藏。 */
-.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)::before,
-.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)::after,
-.cover-track-row:is(:hover, [aria-pressed='true'], .library-track-context-selected)
-  + .cover-track-row::before {
+.cover-track-entry:is(:hover, .cover-track-entry--highlighted)::before,
+.cover-track-entry:is(:hover, .cover-track-entry--highlighted)::after,
+.cover-track-entry:is(:hover, .cover-track-entry--highlighted) + .cover-track-entry::before {
   display: none;
 }
 </style>

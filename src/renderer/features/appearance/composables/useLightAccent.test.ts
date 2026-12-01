@@ -80,6 +80,7 @@ describe('useLightAccent', () => {
 
     expect(state.lightAccent.value).toBe('#60A5FA')
     expect(style.setProperty).toHaveBeenCalledWith('--auralis-light-accent-source', '#60A5FA')
+    expect(style.setProperty).toHaveBeenCalledWith('--auralis-light-on-selection', '#000000')
     expect(style.setProperty).toHaveBeenCalledWith(
       '--auralis-light-accent-soft',
       state.resolution.value.soft,
@@ -167,6 +168,7 @@ describe('useLightAccent', () => {
       '--auralis-light-accent',
       '--auralis-light-accent-soft',
       '--auralis-light-on-accent',
+      '--auralis-light-on-selection',
     ])
 
     style.setProperty.mockClear()
