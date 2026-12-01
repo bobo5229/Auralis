@@ -76,16 +76,18 @@ export async function runSidebarSmokeChecks(window: BrowserWindow): Promise<void
       await until('rename dialog focus', () => document.querySelector('.smart-playlist-dialog input') === document.activeElement &&
         document.querySelector('[data-app-shell-root]').inert)
       const input = document.activeElement
-      input.value = 'Sidebar smoke playlist'
+      const playlistName = 'Sidebar smoke playlist'
+      input.value = playlistName
       input.dispatchEvent(new Event('input', { bubbles: true }))
       input.closest('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await until('rename updates the row and returns focus', () => !document.querySelector('.smart-playlist-dialog') &&
-        row()?.textContent.includes('Sidebar smoke playlist') && document.activeElement === row() &&
+        row()?.textContent.includes(playlistName) && document.activeElement === row() &&
         !document.querySelector('[data-app-shell-root]').inert)
       press('ContextMenu')
       await until('playlist delete menu focus', () => visible(contextMenu()) && contextMenu().contains(document.activeElement))
       contextMenu().querySelector('[data-delete-playlist]').click()
-      await until('delete confirmation', () => contextMenu()?.querySelector('[data-delete-playlist]')?.textContent.match(/确认|Confirm/))
+      await until('delete confirmation names the playlist', () =>
+        contextMenu()?.querySelector('[data-delete-playlist]')?.textContent.includes(playlistName))
       if (!row()) throw new Error('First delete press removed the playlist without confirmation')
       contextMenu().querySelector('[data-delete-playlist]').click()
       await until('delete removes row and restores fallback focus', () => !row() && !contextMenu() && document.activeElement === createButton)

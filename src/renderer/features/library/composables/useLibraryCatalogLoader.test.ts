@@ -15,8 +15,16 @@ import { useLibraryCatalogLoader } from './useLibraryCatalogLoader'
 // Keep the actual snapshot/cursor implementation in the runtime fixture only.
 const storeModule = '../../../../main/features/libraryCatalog/libraryCatalogSnapshotStore'
 const { LibraryCatalogSnapshotStore } = (await import(storeModule)) as {
-  LibraryCatalogSnapshotStore: new (load: () => TrackListItem[]) => {
+  LibraryCatalogSnapshotStore: new (
+    load: () => TrackListItem[],
+    now?: () => number,
+    readRevision?: () => string,
+  ) => {
     getPage(request?: LibraryTrackPageRequest): LibraryTrackPage
+    getPageAsync(
+      request: LibraryTrackPageRequest,
+      load: () => Promise<{ tracks: TrackListItem[]; revision: string }>,
+    ): Promise<LibraryTrackPage>
   }
 }
 
@@ -673,25 +681,41 @@ describe('useLibraryCatalogLoader', () => {
     'publishes complete snapshots during slow continuous %s and converges after imports stop',
     async (reason) => {
       vi.useFakeTimers()
-      let source = [createTrack(1)]
-      const store = new LibraryCatalogSnapshotStore(() => source)
+      const initial = Array.from({ length: 5001 }, (_, i) => createTrack(i + 1))
+      let source = initial
+      const store = new LibraryCatalogSnapshotStore(
+        () => {
+          throw new Error('Unexpected synchronous catalog query')
+        },
+        Date.now,
+        () => String(source.length),
+      )
       const returned = createLoader({
         getTrackPage: async (request) => {
-          const page = store.getPage(request)
-          await new Promise((resolve) => setTimeout(resolve, 1800))
+          const page = await store.getPageAsync(request, async () => {
+            const captured = source
+            await new Promise((resolve) => setTimeout(resolve, 1800))
+            return { revision: String(captured.length), tracks: captured }
+          })
+          if (request.cursor) await new Promise((resolve) => setTimeout(resolve, 900))
           return page
         },
       })
-      const first = returned.loader.loadLibraryData('foreground')
-      await vi.advanceTimersByTimeAsync(1800)
-      await first
       returned.loader.subscribeLibraryEvents()
-      source = Array.from({ length: 5001 }, (_, i) => createTrack(i + 1))
+      const first = returned.loader.loadLibraryData('foreground')
       for (let i = 0; i < 60; i += 1) {
         source = [...source, createTrack(5002 + i)]
         await returned.emitLibraryChanged(reason)
         await vi.advanceTimersByTimeAsync(500)
+        if (i === 5) {
+          expect(returned.onSnapshotCommitted).toHaveBeenCalledOnce()
+          expect(returned.tracks.value.map((track) => track.id)).toEqual(
+            initial.map((track) => track.id),
+          )
+          expect(returned.isLoading.value).toBe(false)
+        }
       }
+      expect(await first).toBe('committed')
       expect(returned.onSnapshotCommitted.mock.calls.length).toBeGreaterThan(2)
       expect(returned.tracks.value.length).toBeGreaterThan(5000)
       for (const [snapshot] of returned.onSnapshotCommitted.mock.calls) {

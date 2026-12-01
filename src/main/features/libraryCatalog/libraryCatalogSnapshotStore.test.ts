@@ -54,7 +54,7 @@ describe('LibraryCatalogSnapshotStore', () => {
     expect(sync).not.toHaveBeenCalled()
     store.dispose()
   })
-  it('coalesces asynchronous builds and publishes only a matching committed revision', async () => {
+  it('shares a complete read while a refresh started after a commit waits for a newer generation', async () => {
     let revision = '1'
     let resolve!: (value: { revision: string; tracks: TrackListItem[] }) => void
     const sync = vi.fn(() => {
@@ -69,16 +69,24 @@ describe('LibraryCatalogSnapshotStore', () => {
             resolve = done
           }),
       )
-      .mockResolvedValue({ revision: '2', tracks: [createTrack(3), createTrack(4)] })
+      .mockResolvedValue({ revision: '3', tracks: [createTrack(3), createTrack(4)] })
     const first = store.getPageAsync({ refresh: true, limit: 1 }, load)
     const second = store.getPageAsync({ refresh: true, limit: 1 }, load)
     expect(load).toHaveBeenCalledOnce()
     revision = '2'
-    resolve({ revision: '1', tracks: [createTrack(1)] })
+    const updated = store.getPageAsync({ refresh: true, limit: 1 }, load)
+    revision = '3'
+    resolve({ revision: '1', tracks: [createTrack(1), createTrack(2)] })
     const [a, b] = await Promise.all([first, second])
     expect(a.snapshotId).toBe(b.snapshotId)
-    expect(a.tracks[0].id).toBe(3)
+    expect(a.libraryRevision).toBe('1')
+    expect(a.tracks[0].id).toBe(1)
     expect(a.totalTracks).toBe(2)
+    const latest = await updated
+    expect(latest.libraryRevision).toBe('3')
+    expect(latest.tracks[0].id).toBe(3)
+    expect(latest.snapshotId).not.toBe(a.snapshotId)
+    expect(store.getPage({ cursor: a.nextCursor! }).tracks.map((track) => track.id)).toEqual([2])
     expect(load).toHaveBeenCalledTimes(2)
     expect(sync).not.toHaveBeenCalled()
     store.dispose()

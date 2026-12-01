@@ -7,7 +7,11 @@ import type { IpcHandlerRegistrar } from './validatedIpcRegistrar'
 
 type PlaybackQueries = Pick<
   LibraryService,
-  'getPlaybackTrack' | 'getRandomTrack' | 'getRandomAlbumTracks' | 'getAlbumTracks'
+  | 'getPlaybackTrack'
+  | 'getPlaybackTracks'
+  | 'getRandomTrack'
+  | 'getRandomAlbumTracks'
+  | 'getAlbumTracks'
 >
 
 type PlayStatsOperations = Pick<
@@ -35,6 +39,9 @@ export function registerPlaybackArchiveIpcHandlers(
 
   registrar.handle(ipcChannels.playback.getTrack, (_event, payload) =>
     libraryService.getPlaybackTrack(payload.trackId),
+  )
+  registrar.handle(ipcChannels.playback.getTracks, (_event, payload) =>
+    libraryService.getPlaybackTracks(payload.trackIds),
   )
   registrar.handle(ipcChannels.playback.getAudioUrl, (_event, payload: { trackId: number }) =>
     getAudioUrl(payload.trackId),

@@ -147,6 +147,7 @@ async function recoverDirectory(
   directory: string,
   report: TagWriteRecoveryReport,
   beforeRestore: (path: string) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   let entries: DirectoryEntry[]
   try {
@@ -156,6 +157,7 @@ async function recoverDirectory(
   }
   // Backups first so a restored original exists before staging cleanup runs.
   for (const entry of entries) {
+    if (signal?.aborted) return
     const fileMatch = entry.isFile() ? TAG_BACKUP_FILE.exec(entry.name) : null
     const directoryMatch = entry.isDirectory() ? BACKUP_DIRECTORY.exec(entry.name) : null
     if (!fileMatch && !directoryMatch) continue
@@ -170,6 +172,7 @@ async function recoverDirectory(
     }
   }
   for (const entry of entries) {
+    if (signal?.aborted) return
     if (
       !entry.isFile() ||
       (!TAG_STAGING_FILE.test(entry.name) && !LYRICS_STAGING_FILE.test(entry.name))
@@ -184,35 +187,40 @@ async function recoverDirectory(
 export async function recoverTagWriteArtifacts(
   directories: string[],
   beforeRestore: (path: string) => void = () => {},
+  signal?: AbortSignal,
 ): Promise<TagWriteRecoveryReport> {
   const report: TagWriteRecoveryReport = { restored: [], removedStaging: [], retained: [] }
   for (const directory of [...new Set(directories)].sort()) {
+    if (signal?.aborted) break
     if (!directory) continue
-    await recoverDirectory(directory, report, beforeRestore)
+    await recoverDirectory(directory, report, beforeRestore, signal)
   }
   return report
 }
 
 /**
- * Run before accepting writes. The caller queues restored paths through the
- * watcher after its roots are registered.
+ * Run before scanning or refreshing files. Queue each restore before publishing
+ * its path; an interrupted pass can revisit the remaining artifacts on next startup.
  */
 export async function runTagWriteRecovery(
   rootPaths: string[],
   listTrackFilePaths: (rootPath: string) => string[],
   beforeRestore: (path: string) => void,
+  signal?: AbortSignal,
 ): Promise<string[]> {
   try {
     const directories = new Map<string, string>()
     for (const rootPath of rootPaths) {
+      if (signal?.aborted) return []
       const canonicalRoot = await realpath(rootPath).catch(() => null)
-      if (!canonicalRoot) continue
+      if (!canonicalRoot || signal?.aborted) continue
       const trackDirectories = new Set(
         listTrackFilePaths(rootPath)
           .filter((filePath) => isPathUnderAnyRoot(filePath, [rootPath]))
           .map((filePath) => dirname(filePath)),
       )
       for (const directory of trackDirectories) {
+        if (signal?.aborted) return []
         const canonical = await realpath(directory).catch(() => null)
         if (
           canonical &&
@@ -224,8 +232,10 @@ export async function runTagWriteRecovery(
       }
     }
     const logicalPath = (path: string) => join(directories.get(dirname(path))!, basename(path))
-    const report = await recoverTagWriteArtifacts([...directories.keys()], (path) =>
-      beforeRestore(logicalPath(path)),
+    const report = await recoverTagWriteArtifacts(
+      [...directories.keys()],
+      (path) => beforeRestore(logicalPath(path)),
+      signal,
     )
     if (report.restored.length || report.removedStaging.length || report.retained.length) {
       logger.warn(

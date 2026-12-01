@@ -1,12 +1,11 @@
 import { protocol } from 'electron'
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
 import { extname, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { logger } from '@main/logging/logger'
 import { isSupportedAudioFile as isPlayableAudioExtension } from '@main/shared/audioFileFilter'
 import { isPathUnderAnyRoot } from './audioPathGuard'
-import { isMissingFileError } from './audioMissingHandler'
+import { statAudioFile } from './audioMissingHandler'
 import { AUDIO_FILE_SIZE_HEADER, AUDIO_FILE_MTIME_HEADER } from '@shared/types/audioDecode'
 import { DatabaseWriteAdmissionError } from '@main/database/databaseWriteAdmission'
 
@@ -29,6 +28,7 @@ export type AudioProtocolResolver = {
   getFilePathByTrackId: (trackId: number) => string | null
   getLibraryRootPaths: () => string[]
   onFileMissing?: (trackId: number, filePath: string) => void | Promise<void>
+  pendingFileRecovery?: () => Promise<boolean> | undefined
 }
 
 export function buildAudioTrackUrl(trackId: number): string {
@@ -79,19 +79,15 @@ export function createAudioProtocolHandler(
       }
 
       const resolvedPath = resolve(filePath)
-      let fileStats
-
-      try {
-        fileStats = await stat(resolvedPath)
-      } catch (error) {
-        if (isMissingFileError(error)) await resolver.onFileMissing?.(trackId, filePath)
-        return new Response(null, { status: 404 })
-      }
-
-      if (!fileStats.isFile()) {
-        await resolver.onFileMissing?.(trackId, filePath)
-        return new Response(null, { status: 404 })
-      }
+      const fileStats = await statAudioFile(
+        resolvedPath,
+        resolver.pendingFileRecovery?.(),
+        () =>
+          resolver.getFilePathByTrackId(trackId) === filePath &&
+          isPathUnderAnyRoot(filePath, resolver.getLibraryRootPaths()),
+        () => resolver.onFileMissing?.(trackId, filePath),
+      )
+      if (!fileStats) return new Response(null, { status: 404 })
 
       const size = fileStats.size
       if (request.method.toUpperCase() === 'OPTIONS') {

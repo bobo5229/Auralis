@@ -96,7 +96,8 @@ export interface IpcSendContract {
 }
 
 export interface IpcEventContract {
-  'app:prepare-shutdown': void
+  'app:prepare-shutdown': { attempt: number }
+  'app:shutdown-cancelled': { attempt: number }
   'playlists:changed': PlaylistChangedEvent
   'playback:spectrum-frame': PlaybackSpectrumFrame
   'playback:native-event': NativePlaybackEvent
@@ -154,7 +155,7 @@ export interface IpcInvokeContract {
     request: void
     response: DatabaseRestoreBackupResult
   }
-  'app:shutdown-ready': { request: { ok: boolean }; response: void }
+  'app:shutdown-ready': { request: { attempt: number; ok: boolean }; response: void }
   'app:get-info': {
     request: void
     response: AppInfo
@@ -216,7 +217,7 @@ export interface IpcInvokeContract {
     response: SmartPlaylist[]
   }
   'smart-playlists:list-track-counts': {
-    request: void
+    request: { scope: 'playStats' } | void
     response: SmartPlaylistTrackCount[]
   }
   'smart-playlists:get-membership': {
@@ -310,6 +311,10 @@ export interface IpcInvokeContract {
   'playback:get-track': {
     request: { trackId: number }
     response: PlaybackTrackDto | null
+  }
+  'playback:get-tracks': {
+    request: { trackIds: number[] }
+    response: PlaybackTrackDto[]
   }
   'playback:get-audio-url': {
     request: { trackId: number }

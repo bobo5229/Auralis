@@ -130,6 +130,11 @@ export class MetadataRefreshService {
     return this.pendingManualJob !== null || this.workerHost.jobId !== null
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopping = false
+    this.scheduleLegacyRecovery(0)
+  }
+
   async shutdown(): Promise<void> {
     this.stopping = true
     // Stop accepting worker results before awaiting in-flight I/O.

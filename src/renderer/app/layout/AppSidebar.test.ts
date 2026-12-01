@@ -586,6 +586,7 @@ describe('AppSidebar navigation and data wiring', () => {
     fixture.listTrackCounts.mockResolvedValueOnce([{ playlistId: 1, trackCount: 9 }])
     for (const changed of fixture.changed) changed({ reason: 'play-stats-updated' })
     await settle()
+    expect(fixture.listTrackCounts).toHaveBeenCalledWith('playStats')
     expect(row('smart:1').querySelector('.sidebar-link-count')!.text).toBe('9')
     expect(row('playlist:1').querySelector('.sidebar-link-count')!.text).toBe('2')
     expect(fixture.listItems).toHaveBeenCalledTimes(loads)

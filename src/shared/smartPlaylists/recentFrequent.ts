@@ -4,6 +4,20 @@ export const RECENT_FREQUENT_DAY_OPTIONS = [3, 7, 30, 90, 365] as const
 export const DEFAULT_RECENT_FREQUENT_DAYS = 30
 export const DEFAULT_RECENT_PLAYED_DAYS = 30
 
+export function isPlayStatsRule(
+  rule: SmartPlaylistRule,
+): rule is Extract<
+  SmartPlaylistRule,
+  { preset: 'mostListened' | 'recentFrequent' | 'recentPlayed' }
+> {
+  return (
+    'preset' in rule &&
+    (rule.preset === 'mostListened' ||
+      rule.preset === 'recentFrequent' ||
+      rule.preset === 'recentPlayed')
+  )
+}
+
 export function assertRecentFrequentDays(days: number): void {
   if (!Number.isSafeInteger(days) || days < 1) {
     throw new Error('时间范围必须是正整数天数')

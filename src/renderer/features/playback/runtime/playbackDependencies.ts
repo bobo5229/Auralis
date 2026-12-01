@@ -20,8 +20,8 @@ export interface PlaybackDiagnosticsLogger {
 }
 
 export interface PlaybackDependencies {
-  onPrepareShutdown?: (callback: () => Promise<void>) => () => void
-  getPlaybackTrack?: (trackId: number) => Promise<PlaybackTrack | null>
+  onPrepareShutdown?: (callback: () => Promise<void>, resume: () => void) => () => void
+  getPlaybackTracks?: (trackIds: number[]) => Promise<PlaybackTrack[]>
   getRandomTrack(excludeTrackId?: number): Promise<PlaybackTrack | null | undefined>
   getAlbumTracks(albumKey: {
     albumArtist: string
@@ -46,12 +46,17 @@ export interface PlaybackDependencies {
 
 export function createBrowserPlaybackDependencies(): PlaybackDependencies {
   return {
-    onPrepareShutdown: (callback) =>
-      auralis.app.onPrepareShutdown(() => {
-        void callback()
+    onPrepareShutdown: (callback, resume) => {
+      let activeAttempt = 0
+      let previous = Promise.resolve()
+      const prepare = auralis.app.onPrepareShutdown(({ attempt }) => {
+        activeAttempt = attempt
+        const drain = previous.then(callback)
+        previous = drain.catch(() => {})
+        void drain
           .then(
-            () => auralis.app.shutdownReady({ ok: true }),
-            () => auralis.app.shutdownReady({ ok: false }),
+            () => auralis.app.shutdownReady({ attempt, ok: true }),
+            () => auralis.app.shutdownReady({ attempt, ok: false }),
           )
           .catch((cause) =>
             rendererDiagnostics.warn({
@@ -60,8 +65,16 @@ export function createBrowserPlaybackDependencies(): PlaybackDependencies {
               cause,
             }),
           )
-      }),
-    getPlaybackTrack: (trackId) => auralis.playback.getTrack(trackId),
+      })
+      const cancel = auralis.app.onShutdownCancelled(({ attempt }) => {
+        if (attempt === activeAttempt) previous = previous.then(resume)
+      })
+      return () => {
+        prepare()
+        cancel()
+      }
+    },
+    getPlaybackTracks: (trackIds) => auralis.playback.getTracks(trackIds),
     createAudioRuntime: (callbacks) =>
       createNativePlaybackRuntime(callbacks, auralis.playback, (cause) =>
         rendererDiagnostics.warn({

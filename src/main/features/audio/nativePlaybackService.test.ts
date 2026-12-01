@@ -99,6 +99,21 @@ describe.skipIf(!available)('native mpv integration (isolated audio)', () => {
     expect(events.filter((event) => event.kind === 'error')).toEqual([])
     expect(predicate()).toBe(true)
   }
+  it('reports a decoder already closed during a failed exit and can start the same track again', async () => {
+    const service = create(['--ao=null', '--pause=yes'])
+    const start = { action: 'start', session: 1, trackId: 1, volume: 0, muted: true } as const
+    await service.command(start)
+    const dispose = service.dispose.bind(service)
+    vi.spyOn(service, 'dispose').mockImplementationOnce(async () => {
+      await dispose()
+      throw new Error('late close failure')
+    })
+    await expect(service.shutdown()).rejects.toThrow('late close failure')
+    service.resumeAfterFailedShutdown()
+    expect(events.at(-1)).toMatchObject({ session: 1, trackId: 1, kind: 'error', isPlaying: false })
+    await expect(service.command({ ...start, session: 2 })).resolves.toEqual({ accepted: true })
+  }, 20_000)
+
   it('handles pause, seek, resume, cancel, stale sessions and natural advance', async () => {
     const service = create(['--ao=null'])
     await service.command({ action: 'start', session: 1, trackId: 1, volume: 0, muted: true })

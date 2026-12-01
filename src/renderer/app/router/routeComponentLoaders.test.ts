@@ -41,7 +41,13 @@ describe('routeComponentLoaders', () => {
   })
 
   it('defines primary warmable routes strictly matching the five primary navigation targets', () => {
-    expect(PRIMARY_WARMABLE_ROUTES).toEqual(['library', 'albums', 'recent-added', 'archive', 'search'])
+    expect(PRIMARY_WARMABLE_ROUTES).toEqual([
+      'library',
+      'albums',
+      'recent-added',
+      'archive',
+      'search',
+    ])
   })
 
   it('correctly checks isWarmableRoute only for valid warmable routes', () => {

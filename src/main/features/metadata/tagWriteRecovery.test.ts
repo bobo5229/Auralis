@@ -12,6 +12,38 @@ function makeWorkspace(): string {
 }
 
 describe('tag write recovery', () => {
+  it('finishes the current restore on shutdown and recovers the untouched directory on the next launch', async () => {
+    const root = makeWorkspace()
+    try {
+      const files = ['a', 'b'].map((name) => {
+        const directory = join(root, name)
+        mkdirSync(directory)
+        const path = join(directory, 'song.flac')
+        writeFileSync(`${path}.auralis-backup-${randomUUID()}`, name)
+        return path
+      })
+      const controller = new AbortController()
+      const first = await runTagWriteRecovery(
+        [root],
+        () => files,
+        () => controller.abort(),
+        controller.signal,
+      )
+      expect(first).toEqual([files[0]])
+      expect(readFileSync(files[0], 'utf8')).toBe('a')
+      expect(() => statSync(files[1])).toThrow()
+      const next = await runTagWriteRecovery(
+        [root],
+        () => files,
+        () => {},
+      )
+      expect(next).toEqual([files[1]])
+      expect(readFileSync(files[1], 'utf8')).toBe('b')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('restores a missing audio file from its retained backup and removes the backup', async () => {
     const root = makeWorkspace()
     try {

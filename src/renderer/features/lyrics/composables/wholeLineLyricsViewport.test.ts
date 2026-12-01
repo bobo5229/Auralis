@@ -240,7 +240,9 @@ describe('whole-sentence motion lifecycle', () => {
     const { controller, nodes, materials, active, container, trackStyle } = setup()
     active.value = 4
     container.clientHeight = 200
-    materials.forEach((material) => { material.offsetHeight = 96 })
+    materials.forEach((material) => {
+      material.offsetHeight = 96
+    })
     const reads = nodes.map((node) => vi.spyOn(node, 'getBoundingClientRect'))
     controller.update('auto', true)
     expect(Number(trackStyle.custom.get('--fullscreen-whole-fit-scale'))).toBeLessThan(1)

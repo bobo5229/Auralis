@@ -4,6 +4,7 @@ import { ipcChannels } from '@shared/ipc/channels'
 import type { IpcInvokeChannel } from '@shared/ipc/contracts'
 import { WINDOW_CLOSE_BEHAVIORS } from '@shared/types/windowBehavior'
 import { LIBRARY_CATALOG_MAX_PAGE_SIZE } from '@shared/types/libraryCatalog'
+import { PLAYBACK_METADATA_BATCH_SIZE } from '@shared/types/playback'
 import { assertRecentAddedDays } from '@shared/smartPlaylists/recentAdded'
 import {
   SMART_PLAYLIST_MAX_OPERANDS,
@@ -364,7 +365,9 @@ const smartPlaylistRule: Validator = (value, path, context) => {
 export const domainIpcPayloadPolicies = {
   [ipcChannels.database.exportBackup]: voidPayload(),
   [ipcChannels.database.restoreBackup]: voidPayload(),
-  [ipcChannels.app.shutdownReady]: required(objectShape({ ok: field(booleanValue) })),
+  [ipcChannels.app.shutdownReady]: required(
+    objectShape({ attempt: field(positiveId), ok: field(booleanValue) }),
+  ),
   [ipcChannels.app.getInfo]: voidPayload(),
   [ipcChannels.app.setLocale]: required(
     objectShape({ locale: field(enumValue(['zh-Hans', 'en'])) }),
@@ -400,7 +403,9 @@ export const domainIpcPayloadPolicies = {
     }),
   ),
   [ipcChannels.smartPlaylists.list]: voidPayload(),
-  [ipcChannels.smartPlaylists.listTrackCounts]: voidPayload(),
+  [ipcChannels.smartPlaylists.listTrackCounts]: optional(
+    objectShape({ scope: field(enumValue(['playStats'])) }),
+  ),
   [ipcChannels.smartPlaylists.getMembership]: required(idPayload('id')),
   [ipcChannels.smartPlaylists.getDetail]: required(idPayload('id')),
   [ipcChannels.smartPlaylists.create]: required(
@@ -467,6 +472,11 @@ export const domainIpcPayloadPolicies = {
   ),
   [ipcChannels.playback.nativeCommand]: required(nativePlaybackCommand),
   [ipcChannels.playback.getTrack]: required(idPayload('trackId')),
+  [ipcChannels.playback.getTracks]: required(
+    objectShape({
+      trackIds: field(arrayOf(positiveId, { min: 1, max: PLAYBACK_METADATA_BATCH_SIZE })),
+    }),
+  ),
   [ipcChannels.playback.getRandomTrack]: optional(
     objectShape({ excludeTrackId: field(positiveId, true) }),
   ),

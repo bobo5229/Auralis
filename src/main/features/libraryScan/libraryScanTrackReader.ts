@@ -176,9 +176,19 @@ export class LibraryScanTrackReader {
     const { knownFile, needsLyricsBackfill, needsArtworkBackfill } = plan
     if (plan.kind === 'tags')
       return this.readUnchangedTags(
-        filePath, fileStat, knownFile, needsLyricsBackfill, needsArtworkBackfill,
+        filePath,
+        fileStat,
+        knownFile,
+        needsLyricsBackfill,
+        needsArtworkBackfill,
       )
-    return this.readBackfill(filePath, fileStat, knownFile, needsLyricsBackfill, needsArtworkBackfill)
+    return this.readBackfill(
+      filePath,
+      fileStat,
+      knownFile,
+      needsLyricsBackfill,
+      needsArtworkBackfill,
+    )
   }
 
   private async assertUnchanged(filePath: string, expected: ScanFileFingerprint): Promise<void> {

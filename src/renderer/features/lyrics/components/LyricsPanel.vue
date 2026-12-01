@@ -173,7 +173,11 @@ defineExpose({ prepareForDisplay })
         :aria-controls="menuOpen ? 'normal-lyrics-context-menu' : undefined"
       />
     </div>
-    <p v-if="enabled && (lyricsPersistFailed || effectsPersistFailed.blur)" class="lyrics-panel-save-status" role="status">
+    <p
+      v-if="enabled && (lyricsPersistFailed || effectsPersistFailed.blur)"
+      class="lyrics-panel-save-status"
+      role="status"
+    >
       {{ t('fullscreen.lyricsContextMenu.persistFailed') }}
     </p>
     <Teleport to="body">

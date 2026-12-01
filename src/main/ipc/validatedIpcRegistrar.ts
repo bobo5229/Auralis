@@ -23,6 +23,7 @@ export interface ValidatedIpcRegistrarOptions {
 
 export interface ValidatedIpcRegistrar extends IpcHandlerRegistrar {
   shutdown(): Promise<void>
+  resumeAfterFailedShutdown(): void
 }
 
 export class IpcInvokeSourceError extends Error {
@@ -38,6 +39,9 @@ export function createValidatedIpcRegistrar(
   let stopping = false
   const pending = new Set<Promise<unknown>>()
   return {
+    resumeAfterFailedShutdown() {
+      stopping = false
+    },
     async shutdown() {
       stopping = true
       while (pending.size > 0) await Promise.allSettled([...pending])

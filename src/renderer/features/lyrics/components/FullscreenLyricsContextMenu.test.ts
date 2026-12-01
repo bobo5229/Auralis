@@ -130,7 +130,10 @@ function makeDocumentStub(): {
   return stub
 }
 
-function mountMenu(currentScript: 'simplified' | 'traditional' = 'simplified', blurEnabled?: boolean) {
+function mountMenu(
+  currentScript: 'simplified' | 'traditional' = 'simplified',
+  blurEnabled?: boolean,
+) {
   const props = reactive({
     open: false,
     anchor: { clientX: 40, clientY: 50 },
@@ -283,13 +286,13 @@ it('disposes positioning sessions when repositioned, closed and unmounted', asyn
 it('shows the action for the current blur state and supports pointer activation', async () => {
   const { app, root, props, toggleBlur } = mountMenu('simplified', true)
   await nextTick()
-  const item = find(root, node => node.props['data-testid'] === 'lyrics-blur-toggle')!
-  expect(find(item, node => node.textContent === 'player.disableLyricsBlur')).toBeDefined()
+  const item = find(root, (node) => node.props['data-testid'] === 'lyrics-blur-toggle')!
+  expect(find(item, (node) => node.textContent === 'player.disableLyricsBlur')).toBeDefined()
   callHandler(item, 'onClick', {})
   expect(toggleBlur).toHaveBeenCalledOnce()
   props.blurEnabled = false
   await nextTick()
-  expect(find(item, node => node.textContent === 'player.enableLyricsBlur')).toBeDefined()
+  expect(find(item, (node) => node.textContent === 'player.enableLyricsBlur')).toBeDefined()
   app.unmount()
 })
 
@@ -297,7 +300,7 @@ it('navigates between script and clear lyrics and activates the blur action from
   const { app, root, toggleBlur, select } = mountMenu('simplified', true)
   await nextTick()
   const menu = findRole(root, 'menu')!
-  const clear = find(root, node => node.props['data-testid'] === 'lyrics-blur-toggle')!
+  const clear = find(root, (node) => node.props['data-testid'] === 'lyrics-blur-toggle')!
   callHandler(menu, 'onKeydown', { key: 'End', preventDefault: vi.fn(), stopPropagation: vi.fn() })
   await nextTick()
   expect(activeDocument?.activeElement).toBe(clear)
@@ -306,7 +309,11 @@ it('navigates between script and clear lyrics and activates the blur action from
   }
   expect(toggleBlur).toHaveBeenCalledTimes(2)
   expect(select).not.toHaveBeenCalled()
-  callHandler(menu, 'onKeydown', { key: 'ArrowDown', preventDefault: vi.fn(), stopPropagation: vi.fn() })
+  callHandler(menu, 'onKeydown', {
+    key: 'ArrowDown',
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+  })
   await nextTick()
   expect(activeDocument?.activeElement).toBe(findRole(root, 'menuitem'))
   app.unmount()

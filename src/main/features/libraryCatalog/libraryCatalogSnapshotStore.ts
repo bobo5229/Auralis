@@ -88,24 +88,37 @@ export class LibraryCatalogSnapshotStore {
     load: () => Promise<LoadedLibraryCatalog>,
   ): Promise<LibraryTrackPage> {
     if (request.cursor !== undefined) return this.getPage(request)
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      if (this.disposed) throw new Error('Library catalog snapshot store is disposed')
-      this.expireIdleSnapshots()
-      this.scheduleCleanup()
-      const revision = this.readRevision?.()
-      const current = this.currentId ? this.snapshots.get(this.currentId) : undefined
-      if (
-        (current && (!request.refresh || (this.readRevision && current.revision === revision))) ||
-        (revision !== undefined && this.cachedData?.revision === revision)
-      ) {
-        try {
-          return this.readPage(request, undefined, false)
-        } catch (error) {
-          if (!(error instanceof CatalogLoadRequired)) throw error
-          // TTL may expire while checking the revision. Reload asynchronously.
-        }
+    if (this.disposed) throw new Error('Library catalog snapshot store is disposed')
+    this.expireIdleSnapshots()
+    this.scheduleCleanup()
+    const revision = this.readRevision?.()
+    const current = this.currentId ? this.snapshots.get(this.currentId) : undefined
+    if (
+      (current && (!request.refresh || (this.readRevision && current.revision === revision))) ||
+      (revision !== undefined && this.cachedData?.revision === revision)
+    ) {
+      try {
+        return this.readPage(request, undefined, false)
+      } catch (error) {
+        if (!(error instanceof CatalogLoadRequired)) throw error
+        // TTL may expire while checking the revision. Reload asynchronously.
       }
+    }
+    return this.readPage(request, await this.loadCatalog(load, revision), false)
+  }
+
+  async getTracksAsync(load: () => Promise<LoadedLibraryCatalog>): Promise<TrackListItem[]> {
+    return (await this.loadCatalog(load, this.readRevision?.())).tracks
+  }
+
+  private async loadCatalog(
+    load: () => Promise<LoadedLibraryCatalog>,
+    minimumRevision: string | undefined,
+  ): Promise<LoadedLibraryCatalog> {
+    if (this.disposed) throw new Error('Library catalog snapshot store is disposed')
+    // A shared worker may already be sorting a transaction older than this request.
+    // Its successor starts after the request. Later writes belong to the next refresh.
+    for (let attempt = 0; attempt < 2; attempt++) {
       if (!this.pendingLoad) {
         const pending = load().finally(() => {
           if (this.pendingLoad === pending) this.pendingLoad = null
@@ -114,13 +127,10 @@ export class LibraryCatalogSnapshotStore {
       }
       const loaded = await this.pendingLoad
       if (this.disposed) throw new Error('Library catalog snapshot store is disposed')
-      // A worker result describes one committed DB snapshot, never a mixture of revisions.
-      if (this.readRevision && this.readRevision() !== loaded.revision) {
-        if (Date.now() >= deadline) throw new Error('Library catalog kept changing during load')
-        continue
-      }
-      return this.readPage(request, loaded, false)
+      if (minimumRevision === undefined || BigInt(loaded.revision) >= BigInt(minimumRevision))
+        return loaded
     }
+    throw new Error('Catalog worker returned a database revision older than the request')
   }
 
   private readPage(
@@ -191,6 +201,10 @@ export class LibraryCatalogSnapshotStore {
         pageSliceMs: performance.now() - pageStartedAt,
       },
     }
+  }
+
+  resumeAfterFailedShutdown(): void {
+    this.disposed = false
   }
 
   dispose(): void {

@@ -108,8 +108,8 @@ export class TrackRepository extends BaseRepository {
     return this.queries.getKnownFiles(rootPath)
   }
 
-  upsertMany(tracks: ScannedTrack[]): void {
-    return this.writer.upsertMany(tracks)
+  upsertMany(tracks: ScannedTrack[], checkpoint?: () => void): void {
+    return this.writer.upsertMany(tracks, checkpoint)
   }
 
   patchAlbumArtwork(items: AlbumArtworkPatch[]): void {
@@ -132,8 +132,13 @@ export class TrackRepository extends BaseRepository {
     return this.availability.markAvailableByFilePaths(filePaths)
   }
 
-  settleScanAvailability(rootPath: string, jobId: number, unreadable: string[]) {
-    return this.availability.settleScanAvailability(rootPath, jobId, unreadable)
+  settleScanAvailability(
+    rootPath: string,
+    jobId: number,
+    unreadable: string[],
+    checkpoint?: () => void,
+  ) {
+    return this.availability.settleScanAvailability(rootPath, jobId, unreadable, checkpoint)
   }
 
   getMissingCandidates(): MissingTrackCandidate[] {
@@ -171,6 +176,10 @@ export class TrackRepository extends BaseRepository {
 
   getPlaybackTrack(trackId: number): PlaybackTrackDto | null {
     return this.queries.getPlaybackTrack(trackId)
+  }
+
+  getPlaybackTracks(trackIds: number[]): PlaybackTrackDto[] {
+    return this.queries.getPlaybackTracks(trackIds)
   }
 
   getRandomPlayableTrack(excludeTrackId?: number): PlaybackTrackDto | null {

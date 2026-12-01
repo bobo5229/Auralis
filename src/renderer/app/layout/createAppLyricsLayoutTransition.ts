@@ -307,7 +307,9 @@ export function createAppLyricsLayoutTransition({
     lyricsPanelTravelPx = target.width
     panel.style.opacity = String(session.start.opacity)
     panel.style.willChange = 'transform, opacity'
-    panel.querySelector<HTMLElement>('.now-playing-panel-content')?.style.setProperty('opacity', '1')
+    panel
+      .querySelector<HTMLElement>('.now-playing-panel-content')
+      ?.style.setProperty('opacity', '1')
     panel.style.transform = `translate3d(${target.width * (1 - session.ticket.from)}px, 0, 0)`
     panel.style.visibility = 'visible'
   }

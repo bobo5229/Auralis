@@ -1063,7 +1063,7 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
   }
 
   const metadataSync = createPlaybackMetadataSync({
-    getPlaybackTrack: deps.getPlaybackTrack && ((id) => deps.getPlaybackTrack!(id)),
+    getPlaybackTracks: deps.getPlaybackTracks,
     diagnostics: deps.diagnostics,
     onAlbumGroupingChanged: refreshAlbumGrouping,
     onCatalogRefresh: (unownedIds) => void refreshCatalogAlbumMembership(unownedIds),
@@ -1097,14 +1097,17 @@ export function createPlaybackController(deps: PlaybackDependencies): PlaybackCo
     if (event.reason === 'track-relocated') refreshRelocatedNext(event.trackIds)
   })
 
-  const unsubscribeShutdown = deps.onPrepareShutdown?.(async () => {
-    try {
-      await effectivePlayTracker.shutdown()
-    } catch (error) {
-      effectivePlayTracker.resumeAfterFailedShutdown()
-      throw error
-    }
-  })
+  const unsubscribeShutdown = deps.onPrepareShutdown?.(
+    async () => {
+      try {
+        await effectivePlayTracker.shutdown()
+      } catch (error) {
+        effectivePlayTracker.resumeAfterFailedShutdown()
+        throw error
+      }
+    },
+    () => effectivePlayTracker.resumeAfterFailedShutdown(),
+  )
 
   function dispose(): void {
     if (isDisposed) return

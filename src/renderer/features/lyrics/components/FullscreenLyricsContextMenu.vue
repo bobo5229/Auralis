@@ -232,7 +232,9 @@ onBeforeUnmount(() => {
       @mouseenter="activeIndex = 1"
     >
       <span class="i-lucide-eye" aria-hidden="true" />
-      <span class="library-context-menu-text">{{ t(blurEnabled ? 'player.disableLyricsBlur' : 'player.enableLyricsBlur') }}</span>
+      <span class="library-context-menu-text">{{
+        t(blurEnabled ? 'player.disableLyricsBlur' : 'player.enableLyricsBlur')
+      }}</span>
     </button>
   </div>
 </template>

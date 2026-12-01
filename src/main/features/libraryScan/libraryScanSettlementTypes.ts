@@ -25,3 +25,5 @@ export type ScanSettlementReply =
 export const SCAN_SETTLEMENT_ACTIVE = 0
 export const SCAN_SETTLEMENT_CANCEL = 1
 export const SCAN_SETTLEMENT_COMMITTING = 2
+// The first shared word holds the commit/cancel decision; the second counts work checkpoints.
+export const SCAN_SETTLEMENT_PROGRESS_INDEX = 1

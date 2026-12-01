@@ -2,6 +2,7 @@ import { localListeningArchiveDate } from '@shared/listeningArchiveDate'
 import type { IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { ipcChannels } from '@shared/ipc/channels'
+import { PLAYBACK_METADATA_BATCH_SIZE } from '@shared/types/playback'
 import { IpcPayloadValidationError } from './ipcPayloadValidation'
 import { createValidatedIpcRegistrar, IpcInvokeSourceError } from './validatedIpcRegistrar'
 import { registerPlaybackArchiveIpcHandlers } from './registerPlaybackArchiveIpcHandlers'
@@ -9,7 +10,7 @@ import { registerPlaybackArchiveIpcHandlers } from './registerPlaybackArchiveIpc
 type RawInvokeHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 
 function createFixture(trusted = true) {
-  const getPlaybackTrack = vi.fn(() => ({
+  const track = {
     id: 42,
     title: 'Song',
     artist: 'Artist',
@@ -17,8 +18,10 @@ function createFixture(trusted = true) {
     albumArtist: 'Artist',
     durationSeconds: 180,
     artworkCacheKey: 'new-cover',
-  }))
+  }
+  const getPlaybackTrack = vi.fn(() => track)
   const recordEffectivePlay = vi.fn(() => ({ ok: true, recorded: true }))
+  const getPlaybackTracks = vi.fn(() => [track])
   const resetAll = vi.fn(() => ({ ok: true as const }))
   const getAnnualPlayCounts = vi.fn(() => [
     { date: '2026-10-08', playCount: 12, durationSeconds: 1800 },
@@ -34,6 +37,7 @@ function createFixture(trusted = true) {
   registerPlaybackArchiveIpcHandlers(registrar, {
     libraryService: {
       getPlaybackTrack,
+      getPlaybackTracks,
       getRandomTrack: vi.fn(),
       getRandomAlbumTracks: vi.fn(),
       getAlbumTracks: vi.fn(),
@@ -55,6 +59,7 @@ function createFixture(trusted = true) {
   }
   return {
     getPlaybackTrack,
+    getPlaybackTracks,
     handlers,
     recordEffectivePlay,
     getAnnualPlayCounts,
@@ -69,6 +74,26 @@ function createFixture(trusted = true) {
 const payload = { trackId: 42, sessionId: 'session-42', playedAtIso: '2026-10-08T12:00:00Z' }
 
 describe('playback statistics and annual archive IPC', () => {
+  it('accepts bounded batches of IDs only from trusted playback callers', () => {
+    const f = createFixture()
+    const channel = ipcChannels.playback.getTracks
+    const trackIds = Array.from({ length: PLAYBACK_METADATA_BATCH_SIZE }, (_, i) => i + 1)
+    expect(f.invoke(channel, { trackIds })).toMatchObject([{ id: 42 }])
+    for (const payload of [
+      {},
+      { trackIds: [] },
+      { trackIds: [0] },
+      { trackIds: ['42'] },
+      { trackIds: [...trackIds, 1] },
+      { trackIds, filePath: 'unexpected' },
+    ]) {
+      expect(() => f.invoke(channel, payload)).toThrow(IpcPayloadValidationError)
+    }
+    expect(f.getPlaybackTracks).toHaveBeenCalledExactlyOnceWith(trackIds)
+    const untrusted = createFixture(false)
+    expect(() => untrusted.invoke(channel, { trackIds })).toThrow(IpcInvokeSourceError)
+    expect(untrusted.getPlaybackTracks).not.toHaveBeenCalled()
+  })
   it('reads the playback snapshot and validates its ID and sender without publishing changes', () => {
     const f = createFixture()
     expect(f.invoke(ipcChannels.playback.getTrack, { trackId: 42 })).toMatchObject({

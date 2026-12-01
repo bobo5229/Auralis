@@ -32,9 +32,7 @@ interface Options {
 interface SpectrumResolution {
   key: string
 }
-type SubscriptionDecision =
-  | { kind: 'stale' | 'idle' }
-  | { kind: 'active'; trackId: number }
+type SubscriptionDecision = { kind: 'stale' | 'idle' } | { kind: 'active'; trackId: number }
 
 interface TimedFrame {
   time: number
@@ -144,7 +142,8 @@ export class PlaybackSpectrumService {
       this.resolving !== resolution ||
       !current?.enabled ||
       `${current.subscriptionId}:${current.trackId}` !== resolution.key
-    ) return null
+    )
+      return null
     return current
   }
 

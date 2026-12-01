@@ -1,3 +1,5 @@
+export const PLAYBACK_METADATA_BATCH_SIZE = 256
+
 export interface PlaybackTrackDto {
   id: number
   title: string | null

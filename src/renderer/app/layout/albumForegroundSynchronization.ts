@@ -64,7 +64,8 @@ function readBackdropTransition(
     !backdrop ||
     typeof reference.startTime !== 'number' ||
     typeof backdropReference?.startTime !== 'number'
-  ) return undefined
+  )
+    return undefined
   return {
     from: backdrop.from,
     to: backdrop.to,
@@ -82,7 +83,7 @@ function resolveForegroundReadiness(
   const targetIsDark = getRelativeLuminance(desired) < 0.18
   const matching = plan.steps.find((step) => {
     const color = parseSurfaceColor(step.colors['--auralis-text'] ?? '')
-    return color && (getRelativeLuminance(color) < 0.18) === targetIsDark
+    return color && getRelativeLuminance(color) < 0.18 === targetIsDark
   })
   return matching
     ? {
@@ -203,7 +204,11 @@ export function createAlbumForegroundSynchronization(
       duration: transition.duration,
       choices,
       steps: planAlbumForeground(
-        transition.from, transition.to, currentMain, choices, backdropTransition,
+        transition.from,
+        transition.to,
+        currentMain,
+        choices,
+        backdropTransition,
       ),
     }
   }
@@ -225,14 +230,16 @@ export function createAlbumForegroundSynchronization(
       previous.reference === reference &&
       previous.backdropReference === backdropReference &&
       previous.isFloatingLyrics === isFloatingLyrics
-    ) return
+    )
+      return
     releaseTarget(target)
     if (
       !reference ||
       reference.startTime === null ||
       (backdropReference && backdropReference.startTime === null) ||
       disposed
-    ) return
+    )
+      return
     const plan = readForegroundPlan(target, spec, source, reference)
     if (!plan) return
     const timed = !shell.classList.contains('has-album-detail-color') && !isFloatingLyrics

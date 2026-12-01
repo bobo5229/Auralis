@@ -104,11 +104,18 @@ function start() {
   return current
 }
 function expectedPlan() {
-  return planAlbumForeground(parseSurfaceColor('#1a1a1a')!, parseSurfaceColor('rgb(190 238 179)')!,
-    { r: 26, g: 26, b: 26 }, {
+  return planAlbumForeground(
+    parseSurfaceColor('#1a1a1a')!,
+    parseSurfaceColor('rgb(190 238 179)')!,
+    { r: 26, g: 26, b: 26 },
+    {
       '--auralis-text': { target: { r: 32, g: 32, b: 32 }, preferred: { r: 216, g: 216, b: 216 } },
-      '--album-detail-divider': { target: { r: 216, g: 216, b: 216 }, preferred: { r: 216, g: 216, b: 216 } },
-    })
+      '--album-detail-divider': {
+        target: { r: 216, g: 216, b: 216 },
+        preferred: { r: 216, g: 216, b: 216 },
+      },
+    },
+  )
 }
 async function flush() {
   await Promise.resolve()
@@ -158,7 +165,9 @@ describe('album foreground synchronization', () => {
     expect(vi.getTimerCount()).toBe(timers)
     expect(main.animate).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1000)
-    expect(main.style.getPropertyValue('--auralis-text')).toBe(steps.at(-1)!.colors['--auralis-text'])
+    expect(main.style.getPropertyValue('--auralis-text')).toBe(
+      steps.at(-1)!.colors['--auralis-text'],
+    )
     reference.finish()
     await flush()
     expect(main.style.getPropertyValue('--auralis-text')).toBe('rgb(32 32 32)')
@@ -197,10 +206,12 @@ describe('album foreground synchronization', () => {
   })
 
   it.each(['pending start', 'invalid color', 'zero duration'])(
-    'leaves CSS in control for a source with %s', (condition) => {
+    'leaves CSS in control for a source with %s',
+    (condition) => {
       const reference = transition(
         condition === 'invalid color' ? 'invalid' : '#1a1a1a',
-        '#eeeeee', condition === 'zero duration' ? 0 : 1000,
+        '#eeeeee',
+        condition === 'zero duration' ? 0 : 1000,
       )
       if (condition === 'pending start') reference.startTime = null
       main.references = [reference]
@@ -219,12 +230,14 @@ describe('album foreground synchronization', () => {
     start()
     const steps = expectedPlan()
     expect(main.animate).toHaveBeenCalledWith(
-      steps.map(step => ({ ...step.colors, offset: step.offset, easing: 'steps(1, end)' })),
+      steps.map((step) => ({ ...step.colors, offset: step.offset, easing: 'steps(1, end)' })),
       { duration: 1000, easing: 'linear', fill: 'both' },
     )
     const animation = main.animations[0] as TestAnimation
     expect(animation.startTime).toBe(reference.startTime)
-    const matching = steps.find(step => getRelativeLuminance(parseSurfaceColor(step.colors['--auralis-text'])!) < 0.18)!
+    const matching = steps.find(
+      (step) => getRelativeLuminance(parseSurfaceColor(step.colors['--auralis-text'])!) < 0.18,
+    )!
     expect(ready).toHaveBeenLastCalledWith({
       target: { r: 32, g: 32, b: 32, a: 1 },
       readyAt: Math.max(0, matching.offset * 1000 - 50) + 17,
@@ -275,36 +288,50 @@ describe('album foreground synchronization', () => {
     main.references = [transition('#1a1a1a', '#eeeeee')]
     start()
     const steps = planAlbumForeground(
-      parseSurfaceColor('rgba(20, 20, 20, 0.3)')!, parseSurfaceColor('rgba(240, 240, 240, 0.1)')!,
-      { r: 26, g: 26, b: 26 }, {
-        '--auralis-text': { target: { r: 32, g: 32, b: 32 }, preferred: { r: 216, g: 216, b: 216 } },
-      }, { from: parseSurfaceColor('#1a1a1a')!, to: parseSurfaceColor('#eeeeee')!, offset: 0.25, scale: 0.5 },
+      parseSurfaceColor('rgba(20, 20, 20, 0.3)')!,
+      parseSurfaceColor('rgba(240, 240, 240, 0.1)')!,
+      { r: 26, g: 26, b: 26 },
+      {
+        '--auralis-text': {
+          target: { r: 32, g: 32, b: 32 },
+          preferred: { r: 216, g: 216, b: 216 },
+        },
+      },
+      {
+        from: parseSurfaceColor('#1a1a1a')!,
+        to: parseSurfaceColor('#eeeeee')!,
+        offset: 0.25,
+        scale: 0.5,
+      },
     )
     expect(lyrics.animate).toHaveBeenCalledWith(
-      steps.map(step => ({ ...step.colors, offset: step.offset, easing: 'steps(1, end)' })),
+      steps.map((step) => ({ ...step.colors, offset: step.offset, easing: 'steps(1, end)' })),
       { duration: 500, easing: 'linear', fill: 'both' },
     )
   })
 
-  it.each([false, true])('releases removed targets and remaining work on disposal (WAAPI: %s)', async waapi => {
-    shell.classList.toggle('has-album-detail-color', waapi)
-    const reference = transition()
-    main.references = [reference]
-    const sync = start()
-    main.remove()
-    sync.sync()
-    expect(vi.getTimerCount()).toBe(0)
-    if (waapi) expect(main.animations[0].cancelled).toBe(true)
-    else expect(main.style.getPropertyValue('--auralis-text')).toBe('')
-    sync.dispose()
-    reference.finish()
-    await flush()
-    const calls = vi.mocked(main.animate).mock.calls.length
-    sync.sync()
-    expect(main.animate).toHaveBeenCalledTimes(calls)
-  })
+  it.each([false, true])(
+    'releases removed targets and remaining work on disposal (WAAPI: %s)',
+    async (waapi) => {
+      shell.classList.toggle('has-album-detail-color', waapi)
+      const reference = transition()
+      main.references = [reference]
+      const sync = start()
+      main.remove()
+      sync.sync()
+      expect(vi.getTimerCount()).toBe(0)
+      if (waapi) expect(main.animations[0].cancelled).toBe(true)
+      else expect(main.style.getPropertyValue('--auralis-text')).toBe('')
+      sync.dispose()
+      reference.finish()
+      await flush()
+      const calls = vi.mocked(main.animate).mock.calls.length
+      sync.sync()
+      expect(main.animate).toHaveBeenCalledTimes(calls)
+    },
+  )
 
-  it.each([false, true])('releases active work on disposal (WAAPI: %s)', async waapi => {
+  it.each([false, true])('releases active work on disposal (WAAPI: %s)', async (waapi) => {
     shell.classList.toggle('has-album-detail-color', waapi)
     main.references = [transition()]
     const sync = start()

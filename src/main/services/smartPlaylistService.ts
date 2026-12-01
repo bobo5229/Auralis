@@ -17,6 +17,7 @@ import {
 import {
   assertRecentFrequentDays,
   DEFAULT_RECENT_FREQUENT_DAYS,
+  isPlayStatsRule,
   isRecentFrequentRule,
   resolveRecentFrequentDateRange,
 } from '@shared/smartPlaylists/recentFrequent'
@@ -53,31 +54,56 @@ export class SmartPlaylistService {
 
   listTrackCounts(): SmartPlaylistTrackCount[] {
     const playlists = this.smartPlaylistRepository.list()
+    if (playlists.length === 0) this.clearTrackListCache()
+    return this.countTracks(
+      playlists,
+      playlists.some(({ rule }) => !isPlayStatsRule(rule)) ? this.getTracksCached() : [],
+    )
+  }
+
+  async listTrackCountsAsync(scope?: 'playStats'): Promise<SmartPlaylistTrackCount[]> {
+    const playlists = this.smartPlaylistRepository.list()
     if (playlists.length === 0) {
       this.clearTrackListCache()
       return []
     }
-    const tracks = this.getTracksCached()
-    const now = new Date()
-    const presetTracks = new Map<string, TrackListItem[]>()
-    return playlists.map((playlist) => ({
-      playlistId: playlist.id,
-      trackCount: this.getPlaylistTracks(playlist, tracks, now, presetTracks).length,
-    }))
+    if (scope === 'playStats')
+      return this.countTracks(
+        playlists.filter(({ rule }) => isPlayStatsRule(rule)),
+        [],
+      )
+    if (playlists.every(({ rule }) => isPlayStatsRule(rule))) return this.countTracks(playlists, [])
+    const tracks = await this.loadTracksCached()
+    return this.countTracks(this.smartPlaylistRepository.list(), tracks)
   }
 
-  async listTrackCountsAsync(): Promise<SmartPlaylistTrackCount[]> {
-    if (this.smartPlaylistRepository.list().length === 0) {
-      this.clearTrackListCache()
-      return []
-    }
-    const tracks = await this.loadTracksCached()
+  private countTracks(
+    playlists: SmartPlaylist[],
+    tracks: TrackListItem[],
+  ): SmartPlaylistTrackCount[] {
     const now = new Date()
-    const presets = new Map<string, TrackListItem[]>()
-    return this.smartPlaylistRepository.list().map((playlist) => ({
-      playlistId: playlist.id,
-      trackCount: this.getPlaylistTracks(playlist, tracks, now, presets).length,
-    }))
+    const presetTracks = new Map<string, TrackListItem[]>()
+    let lifetimeCount: number | undefined
+    const countsByDays = new Map<number, number>()
+    return playlists.map((playlist) => {
+      const { rule } = playlist
+      let trackCount: number
+      if (!isPlayStatsRule(rule)) {
+        trackCount = this.getPlaylistTracks(playlist, tracks, now, presetTracks).length
+      } else if (rule.preset === 'mostListened') {
+        lifetimeCount ??= this.smartPlaylistRepository.countMostListenedTracks()
+        trackCount = lifetimeCount
+      } else {
+        let count = countsByDays.get(rule.days)
+        if (count === undefined) {
+          const { startDate, endDate } = resolveRecentFrequentDateRange(rule.days, now)
+          count = this.smartPlaylistRepository.countPlayedTracksInRange(startDate, endDate)
+          countsByDays.set(rule.days, count)
+        }
+        trackCount = count
+      }
+      return { playlistId: playlist.id, trackCount }
+    })
   }
 
   async getDetailAsync(id: number): Promise<SmartPlaylistDetail | null> {

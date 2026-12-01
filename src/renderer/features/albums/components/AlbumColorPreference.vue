@@ -42,7 +42,9 @@ const automaticColor = computed(() =>
     : null,
 )
 function matchesAutomatic(color: RgbColor, automatic: RgbColor | null | undefined): boolean {
-  return !!automatic && color.r === automatic.r && color.g === automatic.g && color.b === automatic.b
+  return (
+    !!automatic && color.r === automatic.r && color.g === automatic.g && color.b === automatic.b
+  )
 }
 watch(
   () => props.artworkKey && getPendingAlbumColorSample(props.anchors, props.artworkKey),
@@ -57,7 +59,12 @@ watch(
 )
 const canReset = computed(() => preference.value !== null)
 watch(canReset, (visible) => {
-  if (!visible && resetButton.value && typeof document !== 'undefined' && document.activeElement === resetButton.value)
+  if (
+    !visible &&
+    resetButton.value &&
+    typeof document !== 'undefined' &&
+    document.activeElement === resetButton.value
+  )
     trigger.value?.focus()
 })
 const currentColor = computed(() => {

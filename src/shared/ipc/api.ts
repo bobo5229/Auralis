@@ -15,8 +15,13 @@ export interface AuralisApi {
     restoreBackup: () => Result<'database:restore-backup'>
   }
   app: {
-    onPrepareShutdown: (callback: () => void) => () => void
-    shutdownReady: (payload: { ok: boolean }) => Result<'app:shutdown-ready'>
+    onPrepareShutdown: (
+      callback: (payload: IpcEventPayload<'app:prepare-shutdown'>) => void,
+    ) => () => void
+    onShutdownCancelled: (
+      callback: (payload: IpcEventPayload<'app:shutdown-cancelled'>) => void,
+    ) => () => void
+    shutdownReady: (payload: Req<'app:shutdown-ready'>) => Result<'app:shutdown-ready'>
     getInfo: () => Result<'app:get-info'>
     setLocale: (locale: Req<'app:set-locale'>['locale']) => Result<'app:set-locale'>
     claimCdStartupEntry: () => Result<'app:claim-cd-startup-entry'>
@@ -46,7 +51,9 @@ export interface AuralisApi {
   }
   smartPlaylists: {
     list: () => Result<'smart-playlists:list'>
-    listTrackCounts: () => Result<'smart-playlists:list-track-counts'>
+    listTrackCounts: (
+      scope?: Req<'smart-playlists:list-track-counts'>['scope'],
+    ) => Result<'smart-playlists:list-track-counts'>
     getMembership: (
       id: Req<'smart-playlists:get-membership'>['id'],
     ) => Result<'smart-playlists:get-membership'>
@@ -119,6 +126,7 @@ export interface AuralisApi {
       callback: (event: IpcEventPayload<'playback:native-event'>) => void,
     ) => () => void
     getTrack: (trackId: Req<'playback:get-track'>['trackId']) => Result<'playback:get-track'>
+    getTracks: (trackIds: Req<'playback:get-tracks'>['trackIds']) => Result<'playback:get-tracks'>
     getAudioUrl: (
       trackId: Req<'playback:get-audio-url'>['trackId'],
     ) => Result<'playback:get-audio-url'>

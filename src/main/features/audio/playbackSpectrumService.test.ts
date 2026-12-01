@@ -97,7 +97,10 @@ function create(resolveTrack = async (trackId: number) => join(directory, `${tra
     currentTime: 0.7,
     isPlaying: true,
   }
-  async function send(patch: Partial<SpectrumSubscription> = {}, native: SpectrumSource | null = null) {
+  async function send(
+    patch: Partial<SpectrumSubscription> = {},
+    native: SpectrumSource | null = null,
+  ) {
     request = { ...request, ...patch, revision: ++revision }
     return service.subscribe(request, native)
   }
@@ -129,10 +132,16 @@ describe('timestamped playback spectrum using real FFmpeg', () => {
     const pending = deferredPath()
     const { service, send, warnings } = create(() => pending.promise)
     const old = send()
-    await send({ currentTime: 0.9 }, {
-      trackId: 1, path: join(directory, '1.wav'), currentTime: 0.9,
-      isPlaying: true, timelineOffset: 0,
-    })
+    await send(
+      { currentTime: 0.9 },
+      {
+        trackId: 1,
+        path: join(directory, '1.wav'),
+        currentTime: 0.9,
+        isPlaying: true,
+        timelineOffset: 0,
+      },
+    )
     await vi.waitFor(() => expect(service.diagnostics.decoderStarts).toBe(1))
     const nativePid = service.decoderPid
     pending.resolve(join(directory, '2.wav'))
@@ -151,8 +160,8 @@ describe('timestamped playback spectrum using real FFmpeg', () => {
     expect(resolveTrack).toHaveBeenCalledOnce()
     pending.resolve(join(directory, '1.wav'))
     expect(await old).toEqual({ accepted: true })
-    await vi.waitFor(() => expect(frames.some(frame => frame.status === 'ready')).toBe(true))
-    expect(frames.find(frame => frame.status === 'ready')!.currentTime).toBeGreaterThanOrEqual(3)
+    await vi.waitFor(() => expect(frames.some((frame) => frame.status === 'ready')).toBe(true))
+    expect(frames.find((frame) => frame.status === 'ready')!.currentTime).toBeGreaterThanOrEqual(3)
     expect(service.diagnostics.decoderStarts).toBe(1)
   })
 
@@ -163,7 +172,7 @@ describe('timestamped playback spectrum using real FFmpeg', () => {
     await send({ enabled: false })
     pending.reject(new Error('Late lookup failure'))
     expect(await old).toEqual({ accepted: true })
-    expect(frames.some(frame => frame.status === 'unavailable')).toBe(false)
+    expect(frames.some((frame) => frame.status === 'unavailable')).toBe(false)
     expect(warnings).toEqual([])
     expect(service.diagnostics.decoderStarts).toBe(0)
   })

@@ -18,17 +18,17 @@ it('retries the same effective play record before allowing a previously blocked 
   })
   const barrier = createRendererShutdownBarrier(vi.fn())
   const acknowledgements: boolean[] = []
-  const acknowledge = (ok: boolean) => {
+  const acknowledge = (attempt: number, ok: boolean) => {
     acknowledgements.push(ok)
-    barrier.acknowledge(1, ok)
+    barrier.acknowledge(1, attempt, ok)
   }
   const target = {
     id: 1,
     isDestroyed: () => false,
-    send: vi.fn(() => {
+    send: vi.fn((attempt: number) => {
       void tracker.shutdown().then(
-        () => acknowledge(true),
-        () => acknowledge(false),
+        () => acknowledge(attempt, true),
+        () => acknowledge(attempt, false),
       )
     }),
   }
@@ -36,7 +36,7 @@ it('retries the same effective play record before allowing a previously blocked 
     tracker.start(1)
     await vi.advanceTimersByTimeAsync(6_000)
     await expect(barrier.prepare([target])).rejects.toThrow('Renderer did not finish shutdown')
-    await expect(barrier.prepare([target])).resolves.toBeUndefined()
+    tracker.resumeAfterFailedShutdown()
     await expect(barrier.prepare([target])).resolves.toBeUndefined()
     expect(acknowledgements).toEqual([false, true])
     expect(record).toHaveBeenCalledTimes(3)

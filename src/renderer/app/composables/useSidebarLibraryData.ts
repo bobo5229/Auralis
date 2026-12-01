@@ -37,7 +37,7 @@ export function useSidebarLibraryData(auralis: SidebarLibraryApi) {
     getStats: () => auralis.library.getStats(),
     listSidebarItems: () => auralis.playlists.listSidebarItems(),
     listSmartPlaylists: () => auralis.smartPlaylists.list(),
-    listSmartTrackCounts: () => auralis.smartPlaylists.listTrackCounts(),
+    listSmartTrackCounts: () => auralis.smartPlaylists.listTrackCounts('playStats'),
   })
   let unsubscribePlaylistsChanged: (() => void) | null = null
   let unsubscribeLibraryChanged: (() => void) | null = null

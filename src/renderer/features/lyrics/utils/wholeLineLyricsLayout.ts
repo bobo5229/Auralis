@@ -86,9 +86,14 @@ export function resolveWholeLyricsFittedWindow(
   fit: number,
   options: WholeLyricsFitOptions,
 ) {
-  const { startIndex, currentIndex, anchorTop, viewportHeight, firstInkOffset, activeScale } = options
+  const { startIndex, currentIndex, anchorTop, viewportHeight, firstInkOffset, activeScale } =
+    options
   return resolveWholeLyricsWindow(
-    metrics, startIndex, currentIndex, anchorTop, viewportHeight,
+    metrics,
+    startIndex,
+    currentIndex,
+    anchorTop,
+    viewportHeight,
     firstInkOffset * fit * (startIndex === currentIndex ? 1 : 1 / activeScale),
     options.openingFocalCenter,
   )

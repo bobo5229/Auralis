@@ -193,6 +193,7 @@ function createApi(): AuralisApi {
     },
     app: {
       onPrepareShutdown: vi.fn(() => () => undefined),
+      onShutdownCancelled: vi.fn(() => () => undefined),
       shutdownReady: vi.fn(async () => undefined),
       setLocale: vi.fn(async () => undefined),
       claimCdStartupEntry: vi.fn(async () => ({ firstEntry: true })),
@@ -259,6 +260,7 @@ function createApi(): AuralisApi {
       onNativeEvent: vi.fn(() => () => undefined),
       getAudioUrl: vi.fn(async (trackId: number) => ({ url: `audio://${trackId}` })),
       getTrack: vi.fn(),
+      getTracks: vi.fn(async () => []),
       getRandomTrack: vi.fn(),
       getRandomAlbumTracks: vi.fn(),
       getAlbumTracks: vi.fn(),
@@ -834,7 +836,7 @@ describe('usePlayback foreground request state', () => {
 
   it('keeps playback and its shutdown handshake alive when navigation is cancelled', async () => {
     const unsubscribeShutdown = vi.fn()
-    let prepareShutdown: (() => void) | undefined
+    let prepareShutdown: ((payload: { attempt: number }) => void) | undefined
     vi.mocked(api.app.onPrepareShutdown).mockImplementation((listener) => {
       prepareShutdown = listener
       return unsubscribeShutdown
@@ -852,9 +854,9 @@ describe('usePlayback foreground request state', () => {
     await request
     expect(playback.state.isPlaying).toBe(true)
     expect(prepareShutdown).toBeDefined()
-    prepareShutdown!()
+    prepareShutdown!({ attempt: 1 })
     await flushPromises()
-    expect(api.app.shutdownReady).toHaveBeenCalledExactlyOnceWith({ ok: true })
+    expect(api.app.shutdownReady).toHaveBeenCalledExactlyOnceWith({ attempt: 1, ok: true })
 
     windowHarness.dispatch('pagehide')
     expect(unsubscribeShutdown).toHaveBeenCalledOnce()

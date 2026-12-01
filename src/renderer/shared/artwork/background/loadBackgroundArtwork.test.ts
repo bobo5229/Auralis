@@ -35,7 +35,9 @@ describe('background color remapping', () => {
     vi.stubGlobal('document', { createElement })
     class ImageStub {
       onload?: () => void
-      set src(_source: string) { queueMicrotask(() => this.onload?.()) }
+      set src(_source: string) {
+        queueMicrotask(() => this.onload?.())
+      }
     }
     vi.stubGlobal('Image', ImageStub)
     expect(await loadBackgroundArtwork('cover', null)).toBeInstanceOf(ImageStub)
@@ -45,7 +47,9 @@ describe('background color remapping', () => {
   it('reports image loading failures to the caller for fallback', async () => {
     class ImageStub {
       onerror?: () => void
-      set src(_source: string) { queueMicrotask(() => this.onerror?.()) }
+      set src(_source: string) {
+        queueMicrotask(() => this.onerror?.())
+      }
     }
     vi.stubGlobal('Image', ImageStub)
     await expect(loadBackgroundArtwork('missing', null)).rejects.toThrow('Unable to load artwork')

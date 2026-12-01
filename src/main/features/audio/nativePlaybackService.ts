@@ -19,6 +19,7 @@ export class NativePlaybackService {
   private path = ''
   private paused = false
   private buffering = false
+  private interruptedByShutdown: NativePlaybackEvent | null = null
   private pendingEnd: { session: number; client: MpvClient } | null = null
   private snapshot: NativePlaybackEvent = {
     session: 0,
@@ -137,6 +138,25 @@ export class NativePlaybackService {
     this.release()
     this.runtime.id = -1
     return Promise.all([...this.closing]).then(() => undefined)
+  }
+
+  shutdown(): Promise<void> {
+    this.interruptedByShutdown = this.loaded ? { ...this.snapshot } : null
+    return this.dispose()
+  }
+
+  resumeAfterFailedShutdown(): void {
+    const prior = this.interruptedByShutdown
+    this.interruptedByShutdown = null
+    if (prior && !this.loaded) {
+      this.options.emit({
+        ...prior,
+        kind: 'error',
+        isPlaying: false,
+        buffering: false,
+        detail: 'Playback stopped during application shutdown',
+      })
+    }
   }
 
   async command(request: NativePlaybackCommand): Promise<{ accepted: boolean }> {

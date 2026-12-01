@@ -125,7 +125,7 @@ app.on('second-instance', () => {
 
 void app
   .whenReady()
-  .then(async () => {
+  .then(() => {
     if (!hasInstanceLock || shuttingDown) return
     const artworkCacheDir = ensureArtworkCacheDir(app.getPath('userData'))
     registerArtworkProtocol(artworkCacheDir)
@@ -141,14 +141,6 @@ void app
       changed: (event) => sendToRenderer(ipcChannels.library.changed, event),
     })
 
-    registerAudioProtocol({
-      getFilePathByTrackId: (trackId) =>
-        shuttingDown ? null : trackRepository.getFilePathById(trackId),
-      getLibraryRootPaths: () =>
-        shuttingDown ? [] : libraryRootRepository.list().map((root) => root.path),
-      onFileMissing,
-    })
-
     systemTray = createSystemTray({
       restoreWindow: () => {
         windowBehavior.restoreWindow()
@@ -157,10 +149,19 @@ void app
       reportError: (error) => logger.warn({ error }, 'System tray is unavailable'),
     })
     runtime = createMainRuntime(db, artworkCacheDir, windowBehavior, writeAdmission, onFileMissing)
-    await runtime
-    if (shuttingDown) return
+    void runtime.libraryReady.catch(mainProcessDiagnostics.reportStartupFailure)
+    registerAudioProtocol({
+      getFilePathByTrackId: (trackId) =>
+        db.open ? trackRepository.getFilePathById(trackId) : null,
+      getLibraryRootPaths: () =>
+        db.open ? libraryRootRepository.list().map((root) => root.path) : [],
+      onFileMissing: runtime.confirmFileMissing,
+      pendingFileRecovery: runtime.pendingFileRecovery,
+    })
     const mainWindow = createWindow()
     windowBehavior.attachWindow(mainWindow)
+    if (mainWindow.isVisible()) runtime.startRecovery()
+    else mainWindow.once('show', runtime.startRecovery)
 
     if (isElectronSmokeTest) {
       void runElectronSmokeTest(mainWindow)
@@ -182,10 +183,11 @@ app.on('window-all-closed', () => {
 const handleShutdown = createAppShutdownHandler({
   shutdownServices: async () => {
     shuttingDown = true
-    await (await runtime)?.shutdown()
+    await runtime?.shutdown()
   },
   closeResources: () => {
     closeDatabase()
+    runtime?.finishShutdown()
     logger.info('Auralis shutdown complete')
     mainProcessDiagnostics.dispose()
     shutdownLogger()
@@ -195,6 +197,8 @@ const handleShutdown = createAppShutdownHandler({
     app.quit()
   },
   reportError: (error) => {
+    shuttingDown = false
+    runtime?.resumeAfterFailedShutdown()
     windowBehavior.shutdownFailed()
     logger.error({ error }, 'Unable to finish shutdown; resources remain open')
   },

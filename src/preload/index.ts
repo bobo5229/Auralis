@@ -60,6 +60,7 @@ export const auralisApi: AuralisApi = {
   },
   app: {
     onPrepareShutdown: (callback) => on(ipcChannels.app.prepareShutdown, callback),
+    onShutdownCancelled: (callback) => on(ipcChannels.app.shutdownCancelled, callback),
     shutdownReady: (payload) => invoke(ipcChannels.app.shutdownReady, payload),
     setLocale: (locale) => invoke(ipcChannels.app.setLocale, { locale }),
     getInfo: () => invoke(ipcChannels.app.getInfo),
@@ -85,7 +86,11 @@ export const auralisApi: AuralisApi = {
   },
   smartPlaylists: {
     list: () => invoke(ipcChannels.smartPlaylists.list),
-    listTrackCounts: () => invoke(ipcChannels.smartPlaylists.listTrackCounts),
+    listTrackCounts: (scope) =>
+      invoke(
+        ipcChannels.smartPlaylists.listTrackCounts,
+        scope === undefined ? undefined : { scope },
+      ),
     getMembership: (id) => invoke(ipcChannels.smartPlaylists.getMembership, { id }),
     getDetail: (id) => invoke(ipcChannels.smartPlaylists.getDetail, { id }),
     create: (name, rule) => invoke(ipcChannels.smartPlaylists.create, { name, rule }),
@@ -125,6 +130,7 @@ export const auralisApi: AuralisApi = {
     onNativeEvent: (callback) => on(ipcChannels.playback.nativeEvent, callback),
     getAudioUrl: (trackId) => invoke(ipcChannels.playback.getAudioUrl, { trackId }),
     getTrack: (trackId) => invoke(ipcChannels.playback.getTrack, { trackId }),
+    getTracks: (trackIds) => invoke(ipcChannels.playback.getTracks, { trackIds }),
     getRandomTrack: (excludeTrackId) =>
       invoke(ipcChannels.playback.getRandomTrack, excludeTrackId ? { excludeTrackId } : undefined),
     getRandomAlbumTracks: (excludeAlbumKey) =>

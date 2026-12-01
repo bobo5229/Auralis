@@ -141,6 +141,33 @@ export class SmartPlaylistRepository extends BaseRepository {
     return rows.map((row) => row.trackId)
   }
 
+  countMostListenedTracks(): number {
+    return this.db
+      .prepare(
+        `SELECT COUNT(*) FROM track_play_stats s WHERE s.play_count > 0 AND EXISTS (
+        SELECT 1 FROM tracks t WHERE t.id = s.track_id AND t.availability = 'available'
+      )`,
+      )
+      .pluck()
+      .get() as number
+  }
+
+  /** Recent played and recent frequent differ in ordering only. */
+  countPlayedTracksInRange(startDate: string, endDate: string): number {
+    return this.db
+      .prepare(
+        `SELECT COUNT(*) FROM (
+        SELECT s.track_id FROM daily_track_play_stats s
+        WHERE s.play_date BETWEEN ? AND ? AND EXISTS (
+          SELECT 1 FROM tracks t WHERE t.id = s.track_id AND t.availability = 'available'
+        )
+        GROUP BY s.track_id HAVING SUM(s.play_count) > 0
+      )`,
+      )
+      .pluck()
+      .get(startDate, endDate) as number
+  }
+
   updateViewMode(id: number, viewMode: SmartPlaylistViewMode): SmartPlaylist | null {
     this.db
       .prepare(

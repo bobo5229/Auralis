@@ -44,30 +44,22 @@ import {
 } from '@main/features/metadata/tagWriteRecovery'
 import { stat } from 'node:fs/promises'
 import { createMainIpcRegistrar } from '@main/ipc/createMainIpcRegistrar'
+import type { IpcHandlerRegistrar } from '@main/ipc/validatedIpcRegistrar'
+import type { IpcInvokeChannel } from '@shared/ipc/contracts'
 import { registerIpcHandlers } from '@main/ipc/registerIpcHandlers'
 import { registerPlaybackIpcHandlers } from '@main/ipc/registerPlaybackIpcHandlers'
 
-export async function createMainRuntime(
+export function createMainRuntime(
   db: Database.Database,
   artworkCacheDir: string,
   windowBehavior: WindowBehaviorController,
   writeAdmission: DatabaseWriteAdmission,
   onFileMissing: (trackId: number, filePath: string) => Promise<void>,
-): Promise<{ shutdown(): Promise<void> }> {
+) {
+  let recoveryController = new AbortController()
   const trackRepository = new TrackRepository(db)
   const libraryRootRepository = new LibraryRootRepository(db)
   const metadataRepository = new MetadataRefreshRepository(db)
-  await runTagWriteRecovery(
-    libraryRootRepository.list().map((root) => root.path),
-    (root) => trackRepository.getWatchRecoveryTracks(root).map((track) => track.filePath),
-    (path) =>
-      metadataRepository.queueTagRecoveryRefresh(
-        resolveTagRecoveryTrackIds(path, (audioPath) =>
-          trackRepository.getTrackIdsByPlaybackPath(audioPath),
-        ),
-      ),
-  )
-  metadataRepository.queueLegacyMetadataRecovery()
   const sendToRenderer = createRendererEventSender(() => BrowserWindow.getAllWindows())
   const audioPaths = resolveAudioRuntimePaths({
     isPackaged: app.isPackaged,
@@ -115,7 +107,8 @@ export async function createMainRuntime(
     tracks: trackRepository,
     getRootPaths: () => libraryRootRepository.list().map((root) => root.path),
     files: playbackFileCoordinator,
-    onFileMissing,
+    onFileMissing: confirmFileMissing,
+    pendingFileRecovery,
   })
   const getAudioUrl = (trackId: number) => playbackResources.getAudioUrl(trackId)
   const metadataWatchService = new MetadataWatchService(
@@ -136,9 +129,6 @@ export async function createMainRuntime(
       isImportActive: () => incrementalImportService.isImportActive(),
     },
   )
-  // Migrate legacy artwork caches in the background without blocking the window.
-  artworkMaintenanceService.scheduleStartupMaintenance()
-
   // Pause watch flush during full scan so concurrent imports are not marked missing.
   libraryScanService.setScanLifecycleHooks({
     onStart: () =>
@@ -147,6 +137,7 @@ export async function createMainRuntime(
         metadataRefreshService.pauseLegacyLyricsRecovery(),
       ]).then(() => undefined),
     onEnd: () => {
+      if (recoveryController.signal.aborted) return
       metadataWatchService.resumeFlush()
       metadataRefreshService.resumeLegacyLyricsRecovery()
       // A full scan re-derives all artwork keys — sweep the cache afterwards
@@ -167,6 +158,7 @@ export async function createMainRuntime(
         metadataRefreshService.pauseLegacyLyricsRecovery(),
       ]).then(() => undefined),
     onEnd: () => {
+      if (recoveryController.signal.aborted) return
       metadataWatchService.syncRoots()
       metadataWatchService.resumeFlush()
       metadataRefreshService.resumeLegacyLyricsRecovery()
@@ -199,16 +191,76 @@ export async function createMainRuntime(
     )
 
   const electronIpcRegistrar = createMainIpcRegistrar()
-  const writeIpcRegistrar = createWriteAdmissionRegistrar(electronIpcRegistrar, writeAdmission)
+  let libraryStarted = false
+  const { promise: firstWindowShown, resolve: startRecovery } = Promise.withResolvers<void>()
+  async function recoverLibrary(signal: AbortSignal) {
+    if (signal.aborted) return
+    await runTagWriteRecovery(
+      libraryRootRepository.list().map((root) => root.path),
+      (root) => trackRepository.getWatchRecoveryTracks(root).map((track) => track.filePath),
+      (path) =>
+        metadataRepository.queueTagRecoveryRefresh(
+          resolveTagRecoveryTrackIds(path, (audioPath) =>
+            trackRepository.getTrackIdsByPlaybackPath(audioPath),
+          ),
+        ),
+      signal,
+    )
+    if (signal.aborted) return
+    metadataRepository.queueLegacyMetadataRecovery()
+    artworkMaintenanceService.scheduleStartupMaintenance()
+    metadataWatchService.start()
+    metadataWatchService.resumeFlush()
+    metadataWatchService.enqueueRestoredPaths(metadataRepository.listPendingTagRecoveryPaths())
+    metadataRefreshService.startLegacyLyricsRecovery()
+    libraryStarted = true
+  }
+  let pendingAudioRecovery: Promise<boolean> | undefined
+  function scheduleRecovery() {
+    const { signal } = recoveryController
+    const ready = firstWindowShown.then(() => recoverLibrary(signal))
+    pendingAudioRecovery = ready.then(
+      () => {
+        pendingAudioRecovery = undefined
+        return !signal.aborted
+      },
+      () => false,
+    )
+    return ready
+  }
+  let libraryReady = scheduleRecovery()
+  function pendingFileRecovery() {
+    return pendingAudioRecovery
+  }
+  async function confirmFileMissing(trackId: number, path: string): Promise<void> {
+    await libraryReady
+    if (!recoveryController.signal.aborted) await onFileMissing(trackId, path)
+  }
+  const fileCommands = new Set<IpcInvokeChannel>([
+    ipcChannels.library.selectRoot,
+    ipcChannels.library.startScan,
+    ipcChannels.metadata.refreshTrack,
+    ipcChannels.metadata.refreshTracks,
+    ipcChannels.metadata.refreshLyricsMissing,
+  ])
+  // Wait outside write admission so a slow filesystem cannot consume a queued DB write's timeout.
+  const startupRegistrar: IpcHandlerRegistrar = {
+    handle(channel, listener) {
+      if (!fileCommands.has(channel)) return electronIpcRegistrar.handle(channel, listener)
+      electronIpcRegistrar.handle(channel, async (event, payload) => {
+        await libraryReady
+        if (recoveryController.signal.aborted) throw new Error('Application is shutting down')
+        return listener(event, payload)
+      })
+    },
+  }
+  const writeIpcRegistrar = createWriteAdmissionRegistrar(startupRegistrar, writeAdmission)
 
   const rendererShutdown = createRendererShutdownBarrier((message) => logger.warn(message))
   electronIpcRegistrar.handle(ipcChannels.app.shutdownReady, (event, payload) => {
-    rendererShutdown.acknowledge(event.sender.id, payload.ok)
+    rendererShutdown.acknowledge(event.sender.id, payload.attempt, payload.ok)
   })
 
-  metadataWatchService.start()
-  metadataWatchService.enqueueRestoredPaths(metadataRepository.listPendingTagRecoveryPaths())
-  metadataRefreshService.startLegacyLyricsRecovery()
   const resolvePlaybackTrack = (trackId: number) => playbackResources.resolveTrack(trackId)
   const spectrum = new PlaybackSpectrumService({
     ffmpegPath: audioPaths.ffmpegPath,
@@ -238,7 +290,7 @@ export async function createMainRuntime(
     getFilePathById: (trackId) => trackRepository.getFilePathById(trackId),
   })
 
-  registerIpcHandlers(electronIpcRegistrar, writeIpcRegistrar, {
+  registerIpcHandlers(startupRegistrar, writeIpcRegistrar, {
     db,
     windowBehavior,
     library: {
@@ -260,16 +312,60 @@ export async function createMainRuntime(
     metadata: { metadataRefreshService },
   })
 
-  return {
-    async shutdown() {
-      // Stop producers before asking renderers to flush final effective play counts.
-      // They may resume each other during scan cleanup, so stop is idempotent.
+  let shutdownWindows: BrowserWindow[] | null = null
+  function resumeAfterFailedShutdown() {
+    if (!shutdownWindows) return
+    if (recoveryController.signal.aborted) {
+      recoveryController = new AbortController()
+      writeAdmission.resumeAfterFailedShutdown()
+      libraryScanService.resumeAfterFailedShutdown()
+      metadataRefreshService.resumeAfterFailedShutdown()
+      artworkMaintenanceService.resumeAfterFailedShutdown()
+      libraryService.resumeAfterFailedShutdown()
+      electronIpcRegistrar.resumeAfterFailedShutdown()
+      nativePlayback.resumeAfterFailedShutdown()
+      if (libraryStarted) {
+        artworkMaintenanceService.scheduleStartupMaintenance()
+        metadataWatchService.start()
+        metadataWatchService.enqueueRestoredPaths(metadataRepository.listPendingTagRecoveryPaths())
+        if (!libraryScanService.isScanActive()) {
+          metadataWatchService.resumeFlush()
+          metadataRefreshService.resumeLegacyLyricsRecovery()
+        }
+      } else {
+        libraryReady = scheduleRecovery()
+        void libraryReady.catch((error) =>
+          logger.error({ error }, 'Unable to resume library recovery'),
+        )
+      }
+    }
+    createRendererEventSender(() => shutdownWindows ?? [])(ipcChannels.app.shutdownCancelled, {
+      attempt: rendererShutdown.attempt,
+    })
+    shutdownWindows = null
+  }
+
+  async function shutdown() {
+    shutdownWindows = BrowserWindow.getAllWindows().filter(isRegisteredMainWindow)
+    try {
+      // A renderer can refuse exit while saving a play. Keep playback and writers live until it agrees.
+      await rendererShutdown.prepare(
+        shutdownWindows.map((window) => ({
+          id: window.webContents.id,
+          isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
+          send: (attempt) => window.webContents.send(ipcChannels.app.prepareShutdown, { attempt }),
+        })),
+      )
+      recoveryController.abort()
+      startRecovery()
+      // An interrupted restore finishes the current file before storage can close.
+      await libraryReady.catch(() => {})
       const producers = await Promise.allSettled([
         artworkMaintenanceService.shutdown(),
         libraryScanService.shutdown(),
         writeAdmission.stopExclusive(),
         metadataRefreshService.shutdown(),
-        metadataWatchService.stop(),
+        metadataWatchService.pauseFlush(),
       ])
       const producerFailures = producers.filter((result) => result.status === 'rejected')
       if (producerFailures.length > 0) {
@@ -278,35 +374,28 @@ export async function createMainRuntime(
           'Unable to stop library writers',
         )
       }
-      await rendererShutdown.prepare(
-        BrowserWindow.getAllWindows()
-          .filter((window) => isRegisteredMainWindow(window))
-          .map((window) => ({
-            id: window.webContents.id,
-            isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
-            send: () => window.webContents.send(ipcChannels.app.prepareShutdown),
-          })),
-      )
-      rendererLeaseOwners.dispose()
-      const early = await Promise.allSettled([electronIpcRegistrar.shutdown()])
-      const library = await Promise.allSettled([
-        Promise.resolve().then(() => libraryService.dispose()),
-      ])
-      const playback = await Promise.allSettled([
-        spectrum.dispose(),
-        Promise.resolve().then(() => nativePlayback.dispose()),
-      ])
-      const failures = [...early, ...library, ...playback].filter(
-        (result) => result.status === 'rejected',
-      )
-      if (failures.length > 0) {
-        throw new AggregateError(
-          failures.map((result) => result.reason),
-          'Service shutdown failed',
-        )
-      }
+      await electronIpcRegistrar.shutdown()
+      await libraryService.dispose()
       await writeAdmission.drain()
+      await metadataWatchService.stop()
+      // Leave the current decoder and its read leases intact if storage or another service vetoes exit.
+      await spectrum.dispose()
+      await nativePlayback.shutdown()
       writeAdmission.stopAccepting()
+    } catch (error) {
+      resumeAfterFailedShutdown()
+      throw error
+    }
+  }
+  return {
+    startRecovery,
+    get libraryReady() {
+      return libraryReady
     },
+    confirmFileMissing,
+    pendingFileRecovery,
+    shutdown,
+    resumeAfterFailedShutdown,
+    finishShutdown: () => rendererLeaseOwners.dispose(),
   }
 }

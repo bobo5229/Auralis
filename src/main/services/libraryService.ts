@@ -18,6 +18,7 @@ export class LibraryService {
     private readonly catalogLoader?: {
       load(): Promise<LoadedLibraryCatalog>
       shutdown(): Promise<void>
+      resumeAfterFailedShutdown?(): void
     },
   ) {
     this.catalogSnapshotStore = new LibraryCatalogSnapshotStore(
@@ -32,22 +33,19 @@ export class LibraryService {
     return this.catalogLoader?.shutdown()
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.catalogLoader?.resumeAfterFailedShutdown?.()
+    this.catalogSnapshotStore.resumeAfterFailedShutdown()
+  }
+
   getStats(): LibraryStats {
     return this.libraryRepository.getStats()
   }
 
   getTracks(): TrackListItem[] | Promise<TrackListItem[]> {
-    if (this.catalogLoader) return this.loadCurrentTracks()
+    if (this.catalogLoader)
+      return this.catalogSnapshotStore.getTracksAsync(() => this.catalogLoader!.load())
     return this.trackRepository.getAll()
-  }
-
-  private async loadCurrentTracks(): Promise<TrackListItem[]> {
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      const catalog = await this.catalogLoader!.load()
-      if (this.trackRepository.getChangeToken() === catalog.revision) return catalog.tracks
-      if (Date.now() >= deadline) throw new Error('Library catalog kept changing during load')
-    }
   }
 
   getTrackPage(request: LibraryTrackPageRequest): LibraryTrackPage | Promise<LibraryTrackPage> {
@@ -87,6 +85,10 @@ export class LibraryService {
 
   getPlaybackTrack(trackId: number): PlaybackTrackDto | null {
     return this.trackRepository.getPlaybackTrack(trackId)
+  }
+
+  getPlaybackTracks(trackIds: number[]): PlaybackTrackDto[] {
+    return this.trackRepository.getPlaybackTracks(trackIds)
   }
 
   getRandomTrack(excludeTrackId?: number): PlaybackTrackDto | null {

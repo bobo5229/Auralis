@@ -17,7 +17,7 @@ import {
 } from './scannedMetadataDisplay'
 
 export class TrackScanWriter extends BaseRepository {
-  upsertMany(tracks: ScannedTrack[]): void {
+  upsertMany(tracks: ScannedTrack[], checkpoint?: () => void): void {
     if (tracks.length === 0) {
       return
     }
@@ -104,6 +104,7 @@ export class TrackScanWriter extends BaseRepository {
 
     const upsertBatch = this.db.transaction((items: ScannedTrack[]) => {
       for (const track of items) {
+        checkpoint?.()
         const oldId = this.db
           .prepare('SELECT id FROM tracks WHERE file_path=?')
           .pluck()

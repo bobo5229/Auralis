@@ -102,6 +102,64 @@ it('reads the committed WAL snapshot and recreates its idle read-only connection
   }
 })
 
+it('serves a complete ordered generation while imports commit between the worker read and every page', async () => {
+  const f = fixture('continuous-import')
+  const writer = new DatabaseCtor(f.db.name)
+  const insert = writer.prepare('INSERT INTO tracks(file_path, title) VALUES(?, ?)')
+  const expectedIds = new Map<string, number[]>()
+  let imported = 0
+  function importTrack() {
+    imported++
+    insert.run(`import-${imported}.flac`, `Imported ${imported}`)
+  }
+  let importing = true
+  const service = new LibraryService(new LibraryRepository(f.db), f.repository, {
+    load: async () => {
+      const result = await f.host.load()
+      if (importing) {
+        // Advance the committed revision before the main process sees every Worker reply.
+        if (expectedIds.size >= 5) throw new Error('No first page after five committed reads')
+        expectedIds.set(
+          result.revision,
+          f.repository.getAll().map((track) => track.id),
+        )
+        importTrack()
+      }
+      return result
+    },
+    shutdown: () => f.host.shutdown(),
+  })
+  try {
+    const first = await service.getTrackPage({ refresh: true, limit: 250 })
+    expect(first.libraryRevision).not.toBe(f.repository.getChangeToken())
+    const ids = first.tracks.map((track) => track.id)
+    let cursor = first.nextCursor
+    while (cursor) {
+      importTrack()
+      const page = await service.getTrackPage({ cursor, limit: 250 })
+      expect(page.snapshotId).toBe(first.snapshotId)
+      expect(page.libraryRevision).toBe(first.libraryRevision)
+      ids.push(...page.tracks.map((track) => track.id))
+      cursor = page.nextCursor
+    }
+    expect(ids).toHaveLength(first.totalTracks)
+    expect(ids).toEqual(expectedIds.get(first.libraryRevision!))
+    expect(imported).toBeGreaterThanOrEqual(4)
+
+    importing = false
+    const latest = await service.getTrackPage({ refresh: true, limit: 5000 })
+    expect(latest.libraryRevision).toBe(f.repository.getChangeToken())
+    expect(latest.tracks.map((track) => track.id)).toEqual(
+      f.repository.getAll().map((track) => track.id),
+    )
+    expect(latest.totalTracks).toBe(1000 + imported)
+  } finally {
+    await service.dispose()
+    writer.close()
+    f.db.close()
+  }
+})
+
 it('reports timeout and closes the connection before shutdown completes', async () => {
   const f = fixture('timeout', { timeoutMs: 1 })
   try {

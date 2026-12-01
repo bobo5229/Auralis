@@ -6,11 +6,11 @@ import { migrateDatabase } from '../database/schema'
 import { TrackRepository } from './trackRepository'
 
 const nodeRequire = createRequire(import.meta.url)
-const DatabaseCtor = nodeRequire('better-sqlite3') as new (path: string) => Database.Database
+const DatabaseCtor = nodeRequire('better-sqlite3') as typeof Database
 const databases: Database.Database[] = []
 
-function setup() {
-  const db = new DatabaseCtor(':memory:')
+function setup(options?: Database.Options) {
+  const db = new DatabaseCtor(':memory:', options)
   databases.push(db)
   // Construction remains valid before schema preparation.
   const repository = new TrackRepository(db)
@@ -49,6 +49,27 @@ afterEach(() => {
 })
 
 describe('track repository component boundaries', () => {
+  it('uses primary-key lookups for playback metadata batches against a 100,000-track library', () => {
+    const statements: string[] = []
+    const { db, repository } = setup({ verbose: (sql) => statements.push(String(sql)) })
+    db.exec(`WITH RECURSIVE ids(i) AS (
+      VALUES(1) UNION ALL SELECT i + 1 FROM ids WHERE i < 100000
+    ) INSERT INTO tracks(id, file_path, title) SELECT i, i || '.flac', 'Song ' || i FROM ids`)
+    statements.length = 0
+    const ids = Array.from({ length: 250 }, (_, i) => (i + 1) * 400)
+    for (let repeat = 0; repeat < 4; repeat++) {
+      const rows = repository.getPlaybackTracks([...ids, 100001, ids[0]])
+      expect(rows.sort((a, b) => a.id - b.id).map(({ id, title }) => [id, title])).toEqual(
+        ids.map((id) => [id, `Song ${id}`]),
+      )
+    }
+    expect(statements).toHaveLength(4)
+    expect(new Set(statements).size).toBe(1)
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${statements[0]}`).all() as { detail: string }[]
+    expect(plan.some(({ detail }) => /SEARCH t USING INTEGER PRIMARY KEY/.test(detail))).toBe(true)
+    expect(plan.some(({ detail }) => /SCAN (t|tm|ps|a)\b/.test(detail))).toBe(false)
+  })
+
   it('reads current playback artwork with the same fallback as the catalog', () => {
     const { db, repository } = setup()
     repository.upsertMany([track('C:\\isolated\\cover.flac')])

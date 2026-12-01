@@ -37,7 +37,10 @@ describe('album color preferences', () => {
     expect(storage.get(`${key}-recovery`)).toBe(raw)
     expect(JSON.parse(storage.get(key)!)).toEqual({
       version: 1,
-      preferences: [{ anchors: [first], color: green }, { anchors: [second], color: green }],
+      preferences: [
+        { anchors: [first], color: green },
+        { anchors: [second], color: green },
+      ],
       migrated: ['legacy'],
     })
     expect(getAlbumColorPreference([first])).toEqual(green)

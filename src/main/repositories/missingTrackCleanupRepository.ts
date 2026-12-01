@@ -18,7 +18,11 @@ function underRoot(path: string, root: string): boolean {
 
 /** Called only after a successful complete inventory and relocation, in its commit transaction. */
 export class MissingTrackCleanupRepository extends BaseRepository {
-  removeConfirmedMissing(rootPath: string, checkCanceled: () => void = () => {}): number[] {
+  removeConfirmedMissing(
+    rootPath: string,
+    checkCanceled: () => void = () => {},
+    confirmInventory?: () => boolean,
+  ): number[] {
     if (!this.db.inTransaction) throw new Error('Missing-track cleanup requires a transaction')
     try {
       if (!statSync(rootPath).isDirectory()) return []
@@ -28,7 +32,13 @@ export class MissingTrackCleanupRepository extends BaseRepository {
     const candidates = new TrackRepository(this.db)
       .getMissingCandidates()
       .filter((c) => underRoot(c.filePath, rootPath))
-    const possibleMoves = this.findPossibleMoves(candidates)
+    const possibleMoves = this.findPossibleMoves(candidates, checkCanceled)
+    if (
+      confirmInventory &&
+      candidates.some((candidate) => !possibleMoves.has(candidate.trackId)) &&
+      !confirmInventory()
+    )
+      return []
     const removed: number[] = []
     const affectedAlbums = new Set<number>()
     const affectedArtists = new Set<number>()
@@ -136,11 +146,17 @@ export class MissingTrackCleanupRepository extends BaseRepository {
       const deleteAlbum = this.db.prepare(
         `DELETE FROM albums WHERE id=? AND NOT EXISTS(SELECT 1 FROM library_track_display d WHERE d.album=albums.title AND COALESCE(NULLIF(d.album_artist,''),d.artist)=albums.artist)`,
       )
-      for (const id of affectedAlbums) deleteAlbum.run(id)
+      for (const id of affectedAlbums) {
+        checkCanceled()
+        deleteAlbum.run(id)
+      }
       const deleteArtist = this.db.prepare(
         'DELETE FROM artists WHERE id=? AND NOT EXISTS(SELECT 1 FROM track_artists ta WHERE ta.artist_id=artists.id)',
       )
-      for (const id of affectedArtists) deleteArtist.run(id)
+      for (const id of affectedArtists) {
+        checkCanceled()
+        deleteArtist.run(id)
+      }
     }
     return removed
   }
@@ -155,10 +171,14 @@ export class MissingTrackCleanupRepository extends BaseRepository {
     }
   }
 
-  private findPossibleMoves(candidates: MissingTrackCandidate[]): Set<number> {
+  private findPossibleMoves(
+    candidates: MissingTrackCandidate[],
+    checkCanceled: () => void,
+  ): Set<number> {
     const byIsrc = new Map<string, MissingTrackCandidate[]>()
     const byTitleAndArtist = new Map<string, Map<string, MissingTrackCandidate[]>>()
     for (const candidate of candidates) {
+      checkCanceled()
       if (candidate.isrc) {
         const group = byIsrc.get(candidate.isrc) ?? []
         group.push(candidate)
@@ -183,6 +203,7 @@ export class MissingTrackCleanupRepository extends BaseRepository {
       )
       .iterate() as Iterable<FileIdentity>
     for (const identity of identities) {
+      checkCanceled()
       const groups = [
         identity.isrc ? byIsrc.get(identity.isrc) : undefined,
         byTitleAndArtist.get(identity.title)?.get(identity.artist),

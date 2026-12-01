@@ -360,16 +360,19 @@ export class TrackQueryRepository extends BaseRepository {
   }
 
   getPlaybackTrack(trackId: number): PlaybackTrackDto | null {
-    const row = this.db
+    return this.getPlaybackTracks([trackId])[0] ?? null
+  }
+
+  getPlaybackTracks(trackIds: number[]): PlaybackTrackDto[] {
+    return this.db
       .prepare(
         `SELECT id, title, artist, album,
                 album_artist AS albumArtist,
                 duration_seconds AS durationSeconds,
                 artwork_cache_key AS artworkCacheKey
-         FROM library_track_display WHERE id = ?`,
+         FROM library_track_display WHERE id IN (SELECT value FROM json_each(?))`,
       )
-      .get(trackId) as PlaybackTrackDto | undefined
-    return row ?? null
+      .all(JSON.stringify(trackIds)) as PlaybackTrackDto[]
   }
 
   getRandomPlayableTrack(excludeTrackId?: number): PlaybackTrackDto | null {

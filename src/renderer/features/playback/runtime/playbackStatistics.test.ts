@@ -29,6 +29,7 @@ function setup(
   let callbacks!: PlaybackAudioCallbacks
   let libraryChanged: Parameters<PlaybackDependencies['onLibraryChanged']>[0] | undefined
   let prepareShutdown!: () => Promise<void>
+  let cancelShutdown!: () => void
   let snapshot: PlaybackAudioSnapshot = {
     kind: 'idle',
     trackId: null,
@@ -79,8 +80,9 @@ function setup(
     dispose: vi.fn(),
   }
   const deps: PlaybackDependencies = {
-    onPrepareShutdown: (callback) => {
+    onPrepareShutdown: (callback, resume) => {
       prepareShutdown = callback
+      cancelShutdown = resume
       return () => {}
     },
     getRandomTrack: async () => null,
@@ -106,6 +108,7 @@ function setup(
   return {
     ...controller,
     prepareShutdown,
+    cancelShutdown,
     tracks,
     record,
     runtime,
@@ -136,6 +139,17 @@ function setup(
 }
 
 describe('playback statistics across controller and tracker', () => {
+  it('resumes a successfully drained renderer when another phase cancels exit', async () => {
+    const { api, tracks, record, prepareShutdown, cancelShutdown } = setup()
+    await api.playTrackFromQueue(tracks, 1)
+    await vi.advanceTimersByTimeAsync(3000)
+    await prepareShutdown()
+    expect(record).not.toHaveBeenCalled()
+    cancelShutdown()
+    await vi.advanceTimersByTimeAsync(3000)
+    await prepareShutdown()
+    expect(record.mock.calls.map(([play]) => play.trackId)).toEqual([1])
+  })
   it('continues playing and recording the current song after a shuffle lookup fails', async () => {
     const { api, tracks, runtime, record, setPosition } = setup('html-audio', {
       getRandomTrack: async () => {

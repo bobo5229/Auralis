@@ -52,8 +52,8 @@ export function registerPlaylistIpcHandlers(
   const { playlistService, smartPlaylistService, getSmartTrackCounts } = dependencies
 
   registrar.handle(ipcChannels.smartPlaylists.list, () => smartPlaylistService.list())
-  registrar.handle(ipcChannels.smartPlaylists.listTrackCounts, () =>
-    smartPlaylistService.listTrackCountsAsync(),
+  registrar.handle(ipcChannels.smartPlaylists.listTrackCounts, (_event, payload) =>
+    smartPlaylistService.listTrackCountsAsync(payload?.scope),
   )
   registrar.handle(ipcChannels.smartPlaylists.getMembership, (_event, payload: { id: number }) =>
     smartPlaylistService.getMembership(payload.id),

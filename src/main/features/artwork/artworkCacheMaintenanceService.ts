@@ -53,6 +53,10 @@ export class ArtworkCacheMaintenanceService {
     }, delayMs)
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopped = false
+  }
+
   async shutdown(): Promise<void> {
     this.stopped = true
     if (this.startupTimer) clearTimeout(this.startupTimer)

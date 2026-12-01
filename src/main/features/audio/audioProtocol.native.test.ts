@@ -5,6 +5,12 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAudioProtocolHandler, type AudioProtocolResolver } from './audioProtocol'
 import { DatabaseWriteAdmission } from '@main/database/databaseWriteAdmission'
+import type { Stats } from 'node:fs'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, stat: vi.fn(fs.stat) }
+})
 
 const tempDirs: string[] = []
 
@@ -33,6 +39,42 @@ afterEach(async () => {
 })
 
 describe('audio protocol handler', () => {
+  it.each(['restored', 'relocated', 'root-removed', 'still-missing'] as const)(
+    'serves the first request across startup recovery only for its current file (%s)',
+    async (outcome) => {
+      const { root, filePath } = await createFixture()
+      const pendingPath = join(root, 'pending.mp3')
+      const absence = await stat(pendingPath).catch((error: NodeJS.ErrnoException) => error)
+      expect(absence).toMatchObject({ code: 'ENOENT' })
+      const firstStat = Promise.withResolvers<Stats>()
+      vi.mocked(stat).mockReturnValueOnce(firstStat.promise as ReturnType<typeof stat>)
+      const recovery = Promise.withResolvers<boolean>()
+      let pending: Promise<boolean> | undefined = recovery.promise
+      const onFileMissing = vi.fn()
+      const getPath = vi.fn((id: number) => (id === 1 ? pendingPath : filePath))
+      const getRoots = vi.fn(() => [root])
+      const handler = createAudioProtocolHandler({
+        getFilePathByTrackId: getPath,
+        getLibraryRootPaths: getRoots,
+        onFileMissing,
+        pendingFileRecovery: () => pending,
+      })
+      const response = handler(new Request('auralis-audio://track/1'))
+      const healthy = await handler(new Request('auralis-audio://track/2'))
+      expect(await healthy.text()).toBe('0123456789')
+      if (outcome !== 'still-missing') await writeFile(pendingPath, 'restored audio')
+      if (outcome === 'relocated') getPath.mockReturnValue(filePath)
+      if (outcome === 'root-removed') getRoots.mockReturnValue([])
+      pending = undefined
+      recovery.resolve(true)
+      firstStat.reject(absence)
+      const result = await response
+      expect(result.status).toBe(outcome === 'restored' ? 200 : 404)
+      expect(await result.text()).toBe(outcome === 'restored' ? 'restored audio' : '')
+      expect(onFileMissing).toHaveBeenCalledTimes(outcome === 'still-missing' ? 1 : 0)
+    },
+  )
+
   it('rejects a stale decode fingerprint before returning the body', async () => {
     const { root, filePath } = await createFixture()
     const info = await stat(filePath)

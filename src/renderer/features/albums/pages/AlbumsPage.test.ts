@@ -612,7 +612,9 @@ describe('AlbumsPage page parameter entry', () => {
     expect(find('library-search-input')).toBeUndefined()
     const trigger = find('page-parameter-trigger')!
     expect(trigger).toBeDefined()
-    const buttons = find('main-artist-index')!.children.filter((child) => child.tagName === 'button')
+    const buttons = find('main-artist-index')!.children.filter(
+      (child) => child.tagName === 'button',
+    )
     expect(buttons.at(-1)).toBe(trigger)
     expect(buttons.at(-2)?.text).toBe('#')
     expect(find('albums-toolbar')).toBeUndefined()

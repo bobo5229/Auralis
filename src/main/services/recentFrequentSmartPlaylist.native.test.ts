@@ -42,6 +42,45 @@ describe('recent frequent smart playlists', () => {
     ).run(date, trackId, count, last)
   }
 
+  it('refreshes only playback counts across play, date, rule and availability changes', async () => {
+    const tracks = new TrackRepository(db)
+    const catalog = vi.fn(async () => tracks.getAll())
+    const reader = new SmartPlaylistService(repository, tracks, undefined, catalog)
+    const rock = reader.create('Rock', { conditions: [{ field: 'genre', value: 'Rock' }] }).playlist
+    const frequent = reader.createRecentFrequent(3).playlist
+    const recent = reader.create('Recent', { preset: 'recentPlayed', days: 3 }).playlist
+    const most = reader.create('Most', { preset: 'mostListened' }).playlist
+    plays(1, '2026-09-30', 3)
+    plays(1, '2026-10-01', 2)
+    plays(2, '2026-09-30', 1)
+    plays(5, '2026-10-02', 9)
+    db.exec('INSERT INTO track_play_stats(track_id,play_count) VALUES (1,5),(2,1),(5,9)')
+    const daily = vi.spyOn(repository, 'countPlayedTracksInRange')
+    const counts = async () =>
+      (await reader.listTrackCountsAsync('playStats')).map((count) => count.trackCount)
+    expect(await counts()).toEqual([2, 2, 2])
+    expect(daily).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(new Date(2026, 9, 3, 0))
+    expect(await counts()).toEqual([1, 1, 2])
+    reader.updateRecentFrequentDays(frequent.id, 1)
+    expect(await counts()).toEqual([0, 1, 2])
+    plays(3, '2026-10-03', 1)
+    db.exec(
+      "INSERT INTO track_play_stats(track_id,play_count) VALUES (3,1); UPDATE tracks SET availability='missing' WHERE id=1",
+    )
+    expect(await counts()).toEqual([1, 1, 2])
+    db.exec('DELETE FROM track_play_stats; DELETE FROM daily_track_play_stats')
+    expect(await counts()).toEqual([0, 0, 0])
+    expect(catalog).not.toHaveBeenCalled()
+    expect(await reader.listTrackCountsAsync()).toEqual([
+      { playlistId: rock.id, trackCount: 2 },
+      { playlistId: frequent.id, trackCount: 0 },
+      { playlistId: recent.id, trackCount: 0 },
+      { playlistId: most.id, trackCount: 0 },
+    ])
+    expect(catalog).toHaveBeenCalledOnce()
+  })
+
   it('defaults to 30 days, persists the preset, and reuses identical rules', () => {
     const created = service.createRecentFrequent()
     expect(created.created).toBe(true)

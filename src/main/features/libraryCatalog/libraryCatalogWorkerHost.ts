@@ -60,6 +60,10 @@ export class LibraryCatalogWorkerHost {
     return promise
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopping = false
+  }
+
   async shutdown(): Promise<void> {
     this.stopping = true
     this.finish(new Error('Application shutdown interrupted catalog query'))

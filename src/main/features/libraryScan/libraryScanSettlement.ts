@@ -7,6 +7,7 @@ import {
   SCAN_SETTLEMENT_ACTIVE,
   SCAN_SETTLEMENT_CANCEL,
   SCAN_SETTLEMENT_COMMITTING,
+  SCAN_SETTLEMENT_PROGRESS_INDEX,
   type ScanSettlementEvent,
   type ScanSettlementInput,
 } from './libraryScanSettlementTypes'
@@ -21,6 +22,7 @@ export function settleLibraryScan(
   const checkCanceled = () => {
     if (Atomics.load(state, 0) === SCAN_SETTLEMENT_CANCEL)
       throw new Error('Scan settlement canceled')
+    Atomics.add(state, SCAN_SETTLEMENT_PROGRESS_INDEX, 1)
   }
   checkCanceled()
   const db = new Database(input.databasePath, { fileMustExist: true, timeout: 250 })
@@ -28,6 +30,16 @@ export function settleLibraryScan(
     if (db.pragma('journal_mode', { simple: true }) !== 'wal')
       throw new Error('Scan settlement requires the initialized WAL database')
     db.pragma('foreign_keys = ON')
+    // These bulk deletes run inside SQLite after the catalog is ready. Observe rows
+    // actually removed without changing the persistent schema or materializing their IDs.
+    db.function('scan_cleanup_checkpoint', () => {
+      checkCanceled()
+      return null
+    })
+    for (const table of ['scan_staged_tracks', 'scan_inventory', 'scan_unreadable_directories']) {
+      db.exec(`CREATE TEMP TRIGGER checkpoint_${table} AFTER DELETE ON main.${table}
+        BEGIN SELECT scan_cleanup_checkpoint(); END`)
+    }
     const jobs = new ScanJobRepository(db)
     const persistence = new LibraryScanPersistence(
       db,

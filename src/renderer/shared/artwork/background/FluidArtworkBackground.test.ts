@@ -88,9 +88,12 @@ async function mount() {
   doc.body.append(root)
   const unavailable = vi.fn()
   const app = shellTestRenderer.createApp({
-    render: () => h(FluidArtworkBackground, {
-      ...state, target: doc.body as unknown as HTMLElement, onUnavailable: unavailable,
-    }),
+    render: () =>
+      h(FluidArtworkBackground, {
+        ...state,
+        target: doc.body as unknown as HTMLElement,
+        onUnavailable: unavailable,
+      }),
   })
   app.mount(root)
   const unmount = () => app.unmount()
@@ -116,7 +119,12 @@ it('uses the requested browsing animation parameters and updates a custom color 
 it('discards late image loads when returning to the previously committed album', async () => {
   const { state, renderer } = await mount()
   let resolve!: (image: unknown) => void
-  fixture.load.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+  fixture.load.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done
+      }),
+  )
   state.artworkUrl = 'album-b'
   await flush()
   state.artworkUrl = 'album-a'

@@ -15,6 +15,7 @@ import type {
 } from './libraryScanTypes'
 import { importScannedTracks, type ImportedTracks } from './libraryScanTrackImport'
 import { isCurrentScanSnapshot } from './libraryScanSnapshot'
+import { confirmScanInventory } from './libraryScanInventory'
 import type { ScanSettlementEvent, ScanSettlementSnapshot } from './libraryScanSettlementTypes'
 
 interface CompletedScan {
@@ -203,6 +204,7 @@ export class LibraryScanPersistence {
         workerJobId,
         message.payload.foundFilePaths,
         message.payload.unreadableDirectoryPaths,
+        this.settlement?.checkCanceled,
       )
       const result = this.db.transaction(() => {
         this.settlement?.checkCanceled()
@@ -223,6 +225,7 @@ export class LibraryScanPersistence {
           root.path,
           workerJobId,
           unreadable,
+          this.settlement?.checkCanceled,
         )
         this.settlement?.checkCanceled()
 
@@ -234,7 +237,7 @@ export class LibraryScanPersistence {
               !unreadable.some((directory) => isUnderDirectory(candidate.filePath, directory)),
           )
         const imported = importScannedTracks(
-          () => this.staging.tracks<ScannedTrackFile>(workerJobId),
+          () => this.staging.tracks<ScannedTrackFile>(workerJobId, this.settlement?.checkCanceled),
           candidates,
           this.trackRepository,
           () => {
@@ -266,8 +269,15 @@ export class LibraryScanPersistence {
           status.failedFiles === 0 &&
           !this.db.prepare('SELECT 1 FROM scan_failures WHERE job_id=? LIMIT 1').get(workerJobId) &&
           unreadable.length === 0
-            ? new MissingTrackCleanupRepository(this.db).removeConfirmedMissing(root.path, () =>
-                this.settlement?.checkCanceled(),
+            ? new MissingTrackCleanupRepository(this.db).removeConfirmedMissing(
+                root.path,
+                () => this.settlement?.checkCanceled(),
+                () =>
+                  confirmScanInventory(
+                    root.path,
+                    (paths) => this.staging.inventoryContainsPaths(workerJobId, paths),
+                    () => this.settlement?.checkCanceled(),
+                  ),
               )
             : []
 

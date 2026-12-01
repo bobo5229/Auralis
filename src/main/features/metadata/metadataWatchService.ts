@@ -93,6 +93,7 @@ export class MetadataWatchService {
   }
 
   start(): void {
+    this.state.stopped = false
     this.syncRoots()
   }
 

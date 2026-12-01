@@ -9,36 +9,62 @@ import { encodeScanFileFingerprint } from '@shared/utils/trackFileFingerprint'
 
 export class TrackAvailabilityRepository extends BaseRepository {
   /** Inventory joins avoid copying the whole library into the settlement message. */
-  settleScanAvailability(rootPath: string, jobId: number, unreadable: string[]) {
-    const restored = this.db
+  settleScanAvailability(
+    rootPath: string,
+    jobId: number,
+    unreadable: string[],
+    checkpoint?: () => void,
+  ) {
+    // Yield every candidate, including rows that stay available. A slow indexed inventory
+    // lookup and a slow write are both observable while the settlement transaction is open.
+    const restoreCandidates = this.db
       .prepare(
-        `UPDATE tracks SET availability='available',missing_since=NULL,updated_at=CURRENT_TIMESTAMP
-      WHERE availability='missing'
-      AND EXISTS(SELECT 1 FROM scan_inventory i WHERE i.job_id=? AND i.file_path=tracks.file_path)
+        `SELECT CASE WHEN EXISTS(SELECT 1 FROM scan_inventory i WHERE i.job_id=? AND i.file_path=tracks.file_path)
       AND NOT EXISTS(SELECT 1 FROM scan_failures f WHERE f.job_id=?
         AND f.file_path IN (tracks.file_path, replace(tracks.file_path, char(92), '/'), replace(tracks.file_path, '/', char(92))))
-      RETURNING id`,
+      THEN id END FROM tracks WHERE availability='missing'`,
       )
-      .all(jobId, jobId) as { id: number }[]
+      .pluck()
+      .iterate(jobId, jobId) as Iterable<number | null>
+    const collectChanges = (candidates: Iterable<number | null>) => {
+      const ids: number[] = []
+      for (const id of candidates) {
+        checkpoint?.()
+        if (id !== null) ids.push(id)
+      }
+      return ids
+    }
+    const restoredIds = collectChanges(restoreCandidates)
     const prefixes = toRootPrefixes(rootPath)
     const excluded = unreadable.flatMap(toRootPrefixes).map((path) => `${escapeLikePattern(path)}%`)
-    const missing = this.db
+    const missingCandidates = this.db
       .prepare(
-        `UPDATE tracks SET availability='missing',missing_since=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
-      WHERE availability='available' AND (${prefixes.map(() => "file_path LIKE ? ESCAPE '~'").join(' OR ')})
+        `SELECT CASE WHEN (${prefixes.map(() => "file_path LIKE ? ESCAPE '~'").join(' OR ')})
       AND NOT EXISTS(SELECT 1 FROM scan_inventory i WHERE i.job_id=? AND i.file_path=tracks.file_path)
       AND NOT EXISTS(SELECT 1 FROM json_each(?) d WHERE tracks.file_path LIKE d.value ESCAPE '~')
-      RETURNING id`,
+      THEN id END FROM tracks WHERE availability='available'`,
       )
-      .all(
+      .pluck()
+      .iterate(
         ...prefixes.map((path) => `${escapeLikePattern(path)}%`),
         jobId,
         JSON.stringify(excluded),
-      ) as { id: number }[]
-    const restoredIds = restored.map((row) => row.id)
-    const missingIds = missing.map((row) => row.id)
-    this.refreshArtwork(restoredIds)
-    this.refreshArtwork(missingIds)
+      ) as Iterable<number | null>
+    const missingIds = collectChanges(missingCandidates)
+    const update = this.db.prepare(
+      'UPDATE tracks SET availability=?,missing_since=?,updated_at=? WHERE id=?',
+    )
+    const now = this.db.prepare('SELECT CURRENT_TIMESTAMP').pluck().get()
+    for (const id of restoredIds) {
+      checkpoint?.()
+      update.run('available', null, now, id)
+    }
+    for (const id of missingIds) {
+      checkpoint?.()
+      update.run('missing', now, now, id)
+    }
+    this.refreshArtwork(restoredIds, checkpoint)
+    this.refreshArtwork(missingIds, checkpoint)
     return { restoredIds, missingIds }
   }
 
@@ -379,9 +405,10 @@ export class TrackAvailabilityRepository extends BaseRepository {
     return rows.length
   }
 
-  private refreshArtwork(ids: number[]): void {
+  private refreshArtwork(ids: number[], checkpoint?: () => void): void {
     const seen = new Set<string>()
     for (const id of ids) {
+      checkpoint?.()
       const identity = captureArtworkAlbum(this.db, id)
       if (identity && !seen.has(JSON.stringify(identity))) {
         seen.add(JSON.stringify(identity))

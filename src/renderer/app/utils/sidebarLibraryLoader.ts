@@ -3,11 +3,7 @@ import type { SidebarPlaylistItem } from '@shared/types/playlist'
 import type { LibraryStats } from '@shared/types/app'
 import type { SidebarPlaylistCatalog } from './sidebarPlaylistCollection'
 import type { SmartPlaylist, SmartPlaylistTrackCount } from '@shared/types/smartPlaylist'
-
-function usesPlayStats(playlist: SmartPlaylist): boolean {
-  if (!('preset' in playlist.rule)) return false
-  return ['recentPlayed', 'mostListened', 'recentFrequent'].includes(playlist.rule.preset)
-}
+import { isPlayStatsRule } from '@shared/smartPlaylists/recentFrequent'
 
 export function createSidebarLibraryLoader(options: {
   playlists: SidebarPlaylistCatalog
@@ -26,7 +22,9 @@ export function createSidebarLibraryLoader(options: {
   let countsTask: Promise<void> | null = null
   function statisticsPlaylistIds(): Set<number> {
     return new Set(
-      options.smartPlaylists.value.filter(usesPlayStats).map((playlist) => playlist.id),
+      options.smartPlaylists.value
+        .filter(({ rule }) => isPlayStatsRule(rule))
+        .map((playlist) => playlist.id),
     )
   }
 

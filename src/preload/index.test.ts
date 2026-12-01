@@ -53,6 +53,13 @@ describe('archive preload capabilities', () => {
     expect(invoke).toHaveBeenCalledExactlyOnceWith('playback:get-track', { trackId: 42 })
   })
 
+  it('forwards a playback metadata batch in a single invoke', async () => {
+    const tracks = [{ id: 42 }, { id: 73 }]
+    invoke.mockResolvedValueOnce(tracks)
+    await expect(auralisApi.playback.getTracks([42, 73])).resolves.toBe(tracks)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('playback:get-tracks', { trackIds: [42, 73] })
+  })
+
   it('routes the requested year and returns counts through the explicit query channel', async () => {
     const counts = [{ date: '2026-01-01', playCount: 5, durationSeconds: 900 }]
     invoke.mockResolvedValueOnce(counts)

@@ -16,6 +16,7 @@ const nonInvokeChannels = new Set<string>([
   ipcChannels.playback.spectrumFrame,
   ipcChannels.playback.nativeEvent,
   ipcChannels.app.prepareShutdown,
+  ipcChannels.app.shutdownCancelled,
   ipcChannels.app.rendererReady,
   ipcChannels.app.splashReady,
   ipcChannels.library.scanProgress,
@@ -103,6 +104,14 @@ describe('domain IPC payload validation coverage', () => {
     ).toThrow()
   })
 
+  it('accepts only the playback statistics scope for partial smart playlist counts', () => {
+    const channel = ipcChannels.smartPlaylists.listTrackCounts
+    expect(parseDomainIpcPayload(channel, [])).toBeUndefined()
+    expect(parse(channel, { scope: 'playStats' })).toEqual({ scope: 'playStats' })
+    for (const payload of [{}, { scope: 'unknown' }, { scope: 'playStats', id: 1 }])
+      expect(() => parse(channel, payload)).toThrow(IpcPayloadValidationError)
+  })
+
   it('classifies all domain invoke channels exactly once', () => {
     const actualChannels = Object.keys(domainIpcPayloadPolicies).sort()
     const kinds = Object.values(domainIpcPayloadPolicies).reduce<Record<string, number>>(
@@ -114,8 +123,8 @@ describe('domain IPC payload validation coverage', () => {
     )
 
     expect(actualChannels).toEqual(expectedChannels)
-    expect(actualChannels).toHaveLength(67)
-    expect(kinds).toEqual({ void: 21, optional: 5, required: 41 })
+    expect(actualChannels).toHaveLength(68)
+    expect(kinds).toEqual({ void: 20, optional: 6, required: 42 })
   })
 
   it('enforces the declared void, optional, and required argument contracts', () => {

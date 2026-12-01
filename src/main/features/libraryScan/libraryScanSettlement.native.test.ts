@@ -48,6 +48,42 @@ beforeAll(async () => {
     const {settleLibraryScan} = require('./runner.cjs');
     const control = new Int32Array(workerData.control);
     const barrier = () => { Atomics.store(control,0,1); Atomics.notify(control,0); Atomics.wait(control,1,0,10000) };
+    if (workerData.mode === 'slow-stat') {
+      const fs = require('node:fs');
+      const stat = fs.statSync;
+      fs.statSync = (path, ...args) => {
+        if (typeof path === 'string' && path.endsWith('.flac')) {
+          Atomics.wait(control, 1, 0, 50);
+          Atomics.add(control, 0, 1);
+        }
+        return stat(path, ...args);
+      };
+    }
+    if (['slow-restore', 'slow-filter', 'slow-cleanup'].includes(workerData.mode)) {
+      const Database = require('better-sqlite3');
+      const pragma = Database.prototype.pragma;
+      const like = new Database(':memory:').prepare('SELECT ? LIKE ? ESCAPE ?').pluck();
+      Database.prototype.pragma = function (...args) {
+        Database.prototype.pragma = pragma;
+        const delay = () => {
+          Atomics.wait(control, 1, 0, 50);
+          Atomics.add(control, 0, 1);
+        };
+        if (workerData.mode === 'slow-filter') {
+          this.function('like', (pattern, value, escape) => {
+            delay();
+            return like.get(value, pattern, escape);
+          });
+        } else {
+          this.function('delay_write', delay);
+          const operation = workerData.mode === 'slow-restore'
+            ? 'UPDATE OF availability ON main.tracks WHEN NEW.availability <> OLD.availability'
+            : 'DELETE ON main.scan_staged_tracks';
+          this.exec('CREATE TEMP TRIGGER slow_write AFTER ' + operation + ' BEGIN SELECT delay_write(); END');
+        }
+        return pragma.apply(this, args);
+      };
+    }
     try {
       settleLibraryScan(workerData, events => {
         parentPort.postMessage({type:'prepared',events});
@@ -479,6 +515,36 @@ it('can cancel before exclusive admission without starting a worker', async () =
   expect(f.jobs.getById(f.job.jobId)?.status).toBe('canceled')
   expect(f.db.prepare('SELECT COUNT(*) FROM tracks').pluck().get()).toBe(1)
 })
+
+it('commits a slow disk import that keeps verifying files across multiple timeout periods', async () => {
+  const f = fixture('slow-disk', 40)
+  const host = f.host('slow-stat', 750)
+  await host.settle(f.job.jobId, f.snapshot, f.complete)
+  expect(f.jobs.getById(f.job.jobId)).toMatchObject({ status: 'completed', failedFiles: 0 })
+  expect(Atomics.load(f.control, 0)).toBeGreaterThanOrEqual(40)
+  expect(f.db.prepare('SELECT COUNT(*) FROM tracks').pluck().get()).toBe(41)
+  expect(f.events.filter((event) => event.type === 'progress')).toHaveLength(1)
+  expect(host.isActive()).toBe(false)
+}, 15_000)
+
+it.each(['slow-restore', 'slow-filter', 'slow-cleanup'])(
+  'commits while SQLite keeps processing rows during %s',
+  async (mode) => {
+    const f = fixture(mode, 32)
+    f.tracks.upsertMany(f.files)
+    if (mode === 'slow-restore') f.db.exec("UPDATE tracks SET availability='missing'")
+    const host = f.host(mode, 650)
+    await host.settle(f.job.jobId, f.snapshot, f.complete)
+    expect(f.jobs.getById(f.job.jobId)).toMatchObject({ status: 'completed', failedFiles: 0 })
+    expect(Atomics.load(f.control, 0)).toBeGreaterThanOrEqual(32)
+    expect(
+      f.db.prepare("SELECT COUNT(*) FROM tracks WHERE availability='available'").pluck().get(),
+    ).toBe(33)
+    expect(f.db.prepare('SELECT COUNT(*) FROM scan_staged_tracks').pluck().get()).toBe(0)
+    expect(host.isActive()).toBe(false)
+  },
+  15_000,
+)
 
 it('retains the exclusive lease after termination rejection and safely retries connection cleanup', async () => {
   const f = fixture('terminate-retry')

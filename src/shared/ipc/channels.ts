@@ -5,6 +5,7 @@ export const ipcChannels = {
   },
   app: {
     prepareShutdown: 'app:prepare-shutdown',
+    shutdownCancelled: 'app:shutdown-cancelled',
     shutdownReady: 'app:shutdown-ready',
     getInfo: 'app:get-info',
     setLocale: 'app:set-locale',
@@ -65,6 +66,7 @@ export const ipcChannels = {
     nativeCommand: 'playback:native-command',
     nativeEvent: 'playback:native-event',
     getTrack: 'playback:get-track',
+    getTracks: 'playback:get-tracks',
     getAudioUrl: 'playback:get-audio-url',
     getRandomTrack: 'playback:get-random-track',
     getRandomAlbumTracks: 'playback:get-random-album-tracks',

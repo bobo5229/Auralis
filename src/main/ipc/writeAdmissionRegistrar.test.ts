@@ -27,6 +27,7 @@ describe('IPC write admission', () => {
     registerPlaybackArchiveIpcHandlers(createWriteAdmissionRegistrar(registrar, gate), {
       libraryService: {
         getPlaybackTrack: vi.fn(),
+        getPlaybackTracks: vi.fn(),
         getRandomTrack: vi.fn(),
         getRandomAlbumTracks: vi.fn(),
         getAlbumTracks: vi.fn(),

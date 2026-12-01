@@ -22,7 +22,10 @@ const probe = {
   sampleRate: 48000,
 }
 
-function setup(admission = new DatabaseWriteAdmission()) {
+function setup(
+  admission = new DatabaseWriteAdmission(),
+  pendingFileRecovery?: () => Promise<boolean> | undefined,
+) {
   const dependencies = {
     tracks: {
       getFilePathById: vi.fn<() => string | null>(() => path),
@@ -42,7 +45,7 @@ function setup(admission = new DatabaseWriteAdmission()) {
     changed: dependencies.libraryChanged,
   })
   return {
-    service: new PlaybackResourceService({ ...dependencies, onFileMissing }),
+    service: new PlaybackResourceService({ ...dependencies, onFileMissing, pendingFileRecovery }),
     ...dependencies,
   }
 }
@@ -54,6 +57,29 @@ beforeEach(() => {
 })
 
 describe('playback resource resolution', () => {
+  it.each(['restored', 'relocated', 'root-removed', 'still-missing'] as const)(
+    'rechecks an in-flight ENOENT observed across startup recovery (%s)',
+    async (outcome) => {
+      const firstStat = Promise.withResolvers<Stats>()
+      const recovery = Promise.withResolvers<boolean>()
+      let recovering = true
+      const f = setup(undefined, () => (recovering ? recovery.promise : undefined))
+      const missing = Object.assign(new Error('Missing'), { code: 'ENOENT' })
+      vi.mocked(stat).mockReturnValueOnce(firstStat.promise as ReturnType<typeof stat>)
+      const result = f.service.getAudioUrl(1)
+      await vi.waitFor(() => expect(stat).toHaveBeenCalledOnce())
+      if (outcome === 'relocated') f.tracks.getFilePathById.mockReturnValue(join(root, 'new.flac'))
+      if (outcome === 'root-removed') f.getRootPaths.mockReturnValue([])
+      if (outcome === 'still-missing') vi.mocked(stat).mockRejectedValue(missing)
+      recovering = false
+      recovery.resolve(true)
+      firstStat.reject(missing)
+      expect((await result)?.url ?? null).toBe(
+        outcome === 'restored' ? 'auralis-audio://track/1' : null,
+      )
+      expect(f.libraryChanged).toHaveBeenCalledTimes(outcome === 'still-missing' ? 1 : 0)
+    },
+  )
   it('rechecks the current path after waiting to mark a missing file', async () => {
     const admission = new DatabaseWriteAdmission()
     const f = setup(admission)

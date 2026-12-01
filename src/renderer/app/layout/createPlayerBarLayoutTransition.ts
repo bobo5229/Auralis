@@ -200,7 +200,9 @@ export function createPlayerBarLayoutTransition(shellRef: Ref<HTMLElement | null
       )
     if (!translates) animations.push(...animateSnapshots(duration))
     return {
-      finished: Promise.all(animations.map((animation) => animation.finished.catch(() => undefined))),
+      finished: Promise.all(
+        animations.map((animation) => animation.finished.catch(() => undefined)),
+      ),
       cancel: () => animations.forEach((animation) => animation.cancel()),
     }
   }

@@ -439,5 +439,4 @@ function onContextMenu(event: MouseEvent): void {
 :where([data-reduced-motion='true']) .album-card-play {
   transition: none;
 }
-
 </style>

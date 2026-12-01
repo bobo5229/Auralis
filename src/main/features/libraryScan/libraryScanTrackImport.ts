@@ -48,8 +48,9 @@ export function importScannedTracks(
       const attemptedPaths = newTrackPaths.filter((filePath) => !existingPaths.has(filePath))
 
       try {
-        trackRepository.upsertMany(currentNewTracks)
+        trackRepository.upsertMany(currentNewTracks, checkCanceled)
       } catch (error) {
+        checkCanceled()
         // One bad row must not drop the whole batch — retry per track.
         onFailure()
         logger.warn(

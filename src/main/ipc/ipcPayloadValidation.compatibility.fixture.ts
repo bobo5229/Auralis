@@ -2,7 +2,7 @@ import type { DomainIpcInvokeChannel } from './ipcPayloadValidation'
 
 /** Representative payloads for every non-void channel; tests assert coverage. */
 export const validIpcPayloads: Partial<Record<DomainIpcInvokeChannel, unknown>> = {
-  'app:shutdown-ready': { ok: true },
+  'app:shutdown-ready': { attempt: 1, ok: true },
   'app:set-locale': { locale: 'en' },
   'library:start-scan': { rootId: 1 },
   'library:cancel-scan': { jobId: 1 },
@@ -10,6 +10,7 @@ export const validIpcPayloads: Partial<Record<DomainIpcInvokeChannel, unknown>> 
   'library:get-track-page': { cursor: 'snapshot:cursor', limit: 1000, refresh: true },
   'library:get-album-detail': { albumArtist: 'Artist', albumTitle: 'Album' },
   'library:reveal-in-explorer': { trackIds: [1, 2] },
+  'smart-playlists:list-track-counts': { scope: 'playStats' },
   'smart-playlists:get-detail': { id: 1 },
   'smart-playlists:get-membership': { id: 1 },
   'smart-playlists:create': {
@@ -37,6 +38,7 @@ export const validIpcPayloads: Partial<Record<DomainIpcInvokeChannel, unknown>> 
   },
   'lyrics:get-by-track-id': { trackId: 1 },
   'playback:get-track': { trackId: 1 },
+  'playback:get-tracks': { trackIds: [1, 2] },
   'playback:get-audio-url': { trackId: 1 },
   'playback:spectrum-subscribe': {
     subscriptionId: 0,

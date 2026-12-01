@@ -1,4 +1,7 @@
 import { createRequire } from 'node:module'
+import { EventEmitter } from 'node:events'
+import { renameSync } from 'node:fs'
+import type { Worker } from 'node:worker_threads'
 import {
   mkdtemp,
   mkdir,
@@ -9,6 +12,7 @@ import {
   utimes,
   rename,
   copyFile,
+  readdir,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -17,6 +21,7 @@ import { promisify } from 'node:util'
 import type Database from 'better-sqlite3'
 import { afterEach, expect, it, vi } from 'vitest'
 import { migrateDatabase } from '../../database/schema'
+import { DatabaseWriteAdmission } from '../../database/databaseWriteAdmission'
 import { TrackRepository } from '../../repositories/trackRepository'
 import { LibraryRootRepository } from '../../repositories/libraryRootRepository'
 import { LibraryScanTrackReader } from '../../features/libraryScan/libraryScanTrackReader'
@@ -28,6 +33,9 @@ import { parseAudioMetadata } from '../../features/metadata/parseAudioMetadata'
 import { resolveChangedFilePaths } from '../metadata/metadataFileChangeFilter'
 import { scanFileFingerprint } from './libraryScanFileFingerprint'
 import { getMetadataParserVersion } from '../metadata/metadataParserVersion'
+import { LibraryScanService } from './libraryScanService'
+import { runLibraryScan } from './libraryScanRun'
+import type { LibraryScanWorkerInput } from './libraryScanTypes'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -114,6 +122,90 @@ afterEach(async () => {
   vi.mocked(stat).mockReset().mockImplementation(actual.stat)
   vi.restoreAllMocks()
 })
+
+it('keeps a song in its playlist when it moves into an already-enumerated directory during a scan', async () => {
+  const f = await fixture()
+  await mkdir(join(f.root, 'A'))
+  await mkdir(join(f.root, 'B'))
+  const [first, second] = await readdir(f.root)
+  const marker = await f.makeTrack(join(first, 'marker.flac'), 'Marker')
+  const song = await f.makeTrack(join(second, 'song.flac'), 'Moving song')
+  const destination = join(f.root, first, 'song.flac')
+  f.db.prepare("INSERT INTO playlists(id,name) VALUES(1,'Favorites')").run()
+  f.db
+    .prepare('INSERT INTO playlist_tracks(playlist_id,track_id,position) VALUES(1,?,0)')
+    .run(song.id)
+  f.db.prepare('INSERT INTO track_play_stats(track_id,play_count) VALUES(?,7)').run(song.id)
+
+  // The marker is read after the first directory listing and before the second one.
+  const read = LibraryScanTrackReader.prototype.read
+  let moved = false
+  vi.spyOn(LibraryScanTrackReader.prototype, 'read').mockImplementation(function (
+    this: LibraryScanTrackReader,
+    filePath,
+  ) {
+    if (filePath === marker.path && !moved) {
+      renameSync(song.path, destination)
+      moved = true
+    }
+    return read.call(this, filePath)
+  })
+
+  const admission = new DatabaseWriteAdmission()
+  const artwork = join(f.dir, 'artwork')
+  const events = { changed: vi.fn(), progress: vi.fn() }
+  const watcher = new MetadataWatchService(
+    f.roots,
+    f.tracks,
+    { refreshTracksFromFileChanges: vi.fn() } as unknown as MetadataRefreshService,
+    new LibraryIncrementalImportService(f.tracks, artwork, events.changed, admission),
+    events.changed,
+    admission,
+  )
+  f.owned.watcher = watcher
+  watcher.start()
+  // Keep the real inventory, parsing, settlement and watcher. Only relay worker
+  // messages in-process so the rename can be placed at the exact directory boundary.
+  const worker = new EventEmitter()
+  let input!: LibraryScanWorkerInput
+  const service = new LibraryScanService(
+    f.db,
+    artwork,
+    async () => null,
+    events,
+    (_path, options) => {
+      input = options.workerData
+      return worker as unknown as Worker
+    },
+    admission,
+  )
+  service.setScanLifecycleHooks({
+    onStart: () => watcher.pauseFlush(),
+    onEnd: () => watcher.resumeFlush(),
+  })
+  const { jobId } = await service.startScan(f.roots.list()[0].id)
+  await runLibraryScan(input, (message) => worker.emit('message', message))
+  expect(moved).toBe(true)
+  expect(service.getScanStatus(jobId)).toMatchObject({
+    status: 'completed',
+    failedFiles: 0,
+    totalFiles: 1,
+  })
+  await vi.waitFor(() => expect(f.tracks.getTrackIdsByFilePaths([destination])).toHaveLength(1), {
+    timeout: 10000,
+  })
+  expect(f.tracks.getTrackIdsByFilePaths([destination])).toEqual([song.id])
+  expect(f.tracks.getFilePathById(marker.id)).toBe(marker.path)
+  expect(
+    f.db.prepare('SELECT track_id, position FROM playlist_tracks WHERE playlist_id=1').all(),
+  ).toEqual([{ track_id: song.id, position: 0 }])
+  expect(
+    f.db.prepare('SELECT play_count FROM track_play_stats WHERE track_id=?').pluck().get(song.id),
+  ).toBe(7)
+  expect(
+    f.db.prepare('SELECT id FROM removed_track_history WHERE id=?').get(song.id),
+  ).toBeUndefined()
+}, 15000)
 
 it.each([false, true])(
   'observes a real title change through fs.watch (preserve mtime: %s)',

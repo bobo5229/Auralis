@@ -524,40 +524,40 @@ describe('App shell composition', () => {
 
   it.each(
     ['library', 'albums'].flatMap((route) =>
-      ['resize', 'fullscreen', 'route', 'motion', 'mode', 'unmount'].map((cause) => ({ route, cause })),
+      ['resize', 'fullscreen', 'route', 'motion', 'mode', 'unmount'].map((cause) => ({
+        route,
+        cause,
+      })),
     ),
-  )(
-    'settles a pending display preparation on $cause in $route',
-    async ({ route, cause }) => {
-      lyrics.setLyricsPanelExpanded(false)
-      await mount(route)
-      const ready = deferred<void>()
-      fixture.prepareDisplay.mockReturnValueOnce(ready.promise)
-      lyrics.setLyricsPanelExpanded(true)
-      await flush()
-      const panel = find('.now-playing-panel')
-      expect(fixture.prepareDisplay).toHaveBeenCalledOnce()
-      if (cause === 'resize') win.dispatchEvent(new Event('resize'))
-      if (cause === 'fullscreen') display.showFullscreenPlayer()
-      if (cause === 'route') await navigate(route === 'albums' ? 'library' : 'albums')
-      if (cause === 'motion') {
-        motion.matches = true
-        motion.dispatchEvent(Object.assign(new Event('change'), { matches: true }))
-      }
-      if (cause === 'mode') mode.setMode('floating')
-      if (cause === 'unmount') unmount?.()
-      await flush()
-      ready.resolve()
-      await flush()
-      expect(panel.animations).toHaveLength(0)
-      expect(doc.body.querySelectorAll('.lyrics-layout-playerbar-snapshot')).toHaveLength(0)
-      expect(doc.body.querySelectorAll('.sidebar-layout-snapshot')).toHaveLength(0)
-      if (cause !== 'unmount') {
-        expect(panel.props.isInteractive).toBe(true)
-        expect(find('.app-shell').classList.contains('is-lyrics-resizing')).toBe(false)
-      }
-    },
-  )
+  )('settles a pending display preparation on $cause in $route', async ({ route, cause }) => {
+    lyrics.setLyricsPanelExpanded(false)
+    await mount(route)
+    const ready = deferred<void>()
+    fixture.prepareDisplay.mockReturnValueOnce(ready.promise)
+    lyrics.setLyricsPanelExpanded(true)
+    await flush()
+    const panel = find('.now-playing-panel')
+    expect(fixture.prepareDisplay).toHaveBeenCalledOnce()
+    if (cause === 'resize') win.dispatchEvent(new Event('resize'))
+    if (cause === 'fullscreen') display.showFullscreenPlayer()
+    if (cause === 'route') await navigate(route === 'albums' ? 'library' : 'albums')
+    if (cause === 'motion') {
+      motion.matches = true
+      motion.dispatchEvent(Object.assign(new Event('change'), { matches: true }))
+    }
+    if (cause === 'mode') mode.setMode('floating')
+    if (cause === 'unmount') unmount?.()
+    await flush()
+    ready.resolve()
+    await flush()
+    expect(panel.animations).toHaveLength(0)
+    expect(doc.body.querySelectorAll('.lyrics-layout-playerbar-snapshot')).toHaveLength(0)
+    expect(doc.body.querySelectorAll('.sidebar-layout-snapshot')).toHaveLength(0)
+    if (cause !== 'unmount') {
+      expect(panel.props.isInteractive).toBe(true)
+      expect(find('.app-shell').classList.contains('is-lyrics-resizing')).toBe(false)
+    }
+  })
 
   it('ignores a refused stale commit while a newer album reversal is animating', async () => {
     await mount('albums')

@@ -85,6 +85,11 @@ export class DatabaseWriteAdmission {
     this.exclusivesStopped = true
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopped = false
+    this.exclusivesStopped = false
+  }
+
   drain(): Promise<void> {
     return this.waitForIdle()
   }

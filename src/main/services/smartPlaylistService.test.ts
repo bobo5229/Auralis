@@ -9,6 +9,47 @@ import type { TrackRepository } from '@main/repositories/trackRepository'
 import * as delimitedValues from '@shared/utils/delimitedValues'
 
 describe('smart playlist counts', () => {
+  it('reads only playback aggregates after an effective play, even with a large mixed collection', async () => {
+    const library = Array.from({ length: 100_000 }, (_, id) => ({
+      id,
+      genre: `Genre ${id % 12}`,
+    })) as TrackListItem[]
+    const rules: SmartPlaylistRule[] = Array.from({ length: 12 }, (_, i) => ({
+      conditions: [{ field: 'genre', value: `Genre ${i}` }],
+    }))
+    rules.push(
+      { preset: 'mostListened' },
+      { preset: 'recentPlayed', days: 7 },
+      { preset: 'recentFrequent', days: 7 },
+    )
+    const load = vi.fn(async () => library)
+    const countMostListenedTracks = vi.fn(() => 2)
+    const countPlayedTracksInRange = vi.fn(() => 1)
+    const service = new SmartPlaylistService(
+      {
+        list: () => rules.map((rule, id) => ({ id, rule })),
+        countMostListenedTracks,
+        countPlayedTracksInRange,
+        getMostListenedTrackIds: () => [1, 2],
+        getRecentPlayedTrackIds: () => [1],
+        getRecentFrequentTrackIds: () => [1],
+      } as unknown as SmartPlaylistRepository,
+      { getChangeToken: () => '1' } as unknown as TrackRepository,
+      undefined,
+      load,
+    )
+    for (let i = 0; i < 2; i++) {
+      expect(await service.listTrackCountsAsync('playStats')).toEqual([
+        { playlistId: 12, trackCount: 2 },
+        { playlistId: 13, trackCount: 1 },
+        { playlistId: 14, trackCount: 1 },
+      ])
+    }
+    expect(load).not.toHaveBeenCalled()
+    expect(countMostListenedTracks).toHaveBeenCalledTimes(2)
+    expect(countPlayedTracksInRange).toHaveBeenCalledTimes(2)
+  })
+
   it('evaluates 64 genre alternatives without repeating field parsing or rule normalization', () => {
     const rule: SmartPlaylistRule = {
       expression: {

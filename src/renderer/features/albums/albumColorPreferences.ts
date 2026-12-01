@@ -51,7 +51,10 @@ function load(): Store | null {
     if (!raw) return (cachedStore = initial())
     const data = JSON.parse(raw) as Partial<Store> | null
     if (
-      !data || data.version !== 1 || !Array.isArray(data.preferences) || !Array.isArray(data.migrated)
+      !data ||
+      data.version !== 1 ||
+      !Array.isArray(data.preferences) ||
+      !Array.isArray(data.migrated)
     )
       return null
     const preferences = data.preferences.filter(

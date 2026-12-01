@@ -206,6 +206,11 @@ export class LibraryScanService {
     return request
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopping = false
+    this.settlement?.resumeAfterFailedShutdown()
+  }
+
   async shutdown(): Promise<void> {
     this.stopping = true
     await Promise.allSettled([

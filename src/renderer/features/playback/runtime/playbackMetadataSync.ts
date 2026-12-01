@@ -1,10 +1,11 @@
 import { toRaw } from 'vue'
+import { PLAYBACK_METADATA_BATCH_SIZE } from '@shared/types/playback'
 import { getAlbumIdentity } from '../core/playbackAlbumIdentity'
 import type { PlaybackTrack } from '../types'
 import type { PlaybackDiagnosticsLogger, PlaybackDependencies } from './playbackDependencies'
 
 interface PlaybackMetadataSyncOptions {
-  getPlaybackTrack: PlaybackDependencies['getPlaybackTrack']
+  getPlaybackTracks: PlaybackDependencies['getPlaybackTracks']
   diagnostics: PlaybackDiagnosticsLogger
   onAlbumGroupingChanged(changedAlbums: ReadonlySet<string | null>): void
   onCatalogRefresh(unownedIds: ReadonlySet<number>): void
@@ -34,7 +35,7 @@ export function createPlaybackMetadataSync(options: PlaybackMetadataSyncOptions)
   }
 
   async function refresh(trackIds: number[]): Promise<void> {
-    const getPlaybackTrack = options.getPlaybackTrack
+    const getPlaybackTracks = options.getPlaybackTracks
     if (disposed || !trackIds.length) return
     const unownedIds = new Set(trackIds)
     const relevant = new Set<number>()
@@ -42,7 +43,7 @@ export function createPlaybackMetadataSync(options: PlaybackMetadataSyncOptions)
       if (unownedIds.delete(track.id)) relevant.add(track.id)
     })
     const reads = new Map<number, PendingRead>()
-    if (getPlaybackTrack) {
+    if (getPlaybackTracks) {
       for (const id of relevant) {
         let finish!: PendingRead['finish']
         const applied = new Promise<void>((resolve) => {
@@ -56,37 +57,35 @@ export function createPlaybackMetadataSync(options: PlaybackMetadataSyncOptions)
       }
     }
     options.onCatalogRefresh(unownedIds)
-    if (!getPlaybackTrack || !reads.size) return
-    const results = await Promise.all(
-      [...reads].map(async ([id, read]) => {
-        try {
-          const metadata = await getPlaybackTrack(id)
-          return metadata?.id === id ? { id, read, metadata } : undefined
-        } catch (cause) {
-          options.diagnostics.warn({
-            scope: 'playback.metadata',
-            message: 'Unable to refresh playback metadata',
-            cause,
-          })
-          return undefined
+    if (!getPlaybackTracks || !reads.size) return
+    const updates = new Map<number, PlaybackTrack>()
+    const ids = [...reads.keys()]
+    for (let offset = 0; offset < ids.length; offset += PLAYBACK_METADATA_BATCH_SIZE) {
+      if (disposed) return
+      const batch = ids
+        .slice(offset, offset + PLAYBACK_METADATA_BATCH_SIZE)
+        .filter((id) => pending.get(id) === reads.get(id))
+      if (!batch.length) continue
+      try {
+        const requested = new Set(batch)
+        for (const track of await getPlaybackTracks(batch)) {
+          if (requested.has(track.id)) updates.set(track.id, track)
         }
-      }),
-    )
+      } catch (cause) {
+        options.diagnostics.warn({
+          scope: 'playback.metadata',
+          message: 'Unable to refresh playback metadata',
+          cause,
+        })
+      }
+    }
     if (disposed) return
-    const updates = new Map(
-      results.flatMap((result) =>
-        result && pending.get(result.id) === result.read
-          ? [[result.id, result.metadata] as const]
-          : [],
-      ),
-    )
-    // Re-read current targets after IPC: navigation may have changed while it
-    // was pending. Two queue passes per batch, not two passes per changed ID.
+    // Navigation may replace the queue during IPC. Apply all batches to the current targets in one pass.
     const changedAlbums = new Set<string | null>()
     if (updates.size)
       visitTracks((track) => {
         const metadata = updates.get(track.id)
-        if (!metadata) return
+        if (!metadata || pending.get(track.id) !== reads.get(track.id)) return
         const previousAlbum = getAlbumIdentity(track)
         const nextAlbum = getAlbumIdentity(metadata)
         if (previousAlbum !== nextAlbum) {

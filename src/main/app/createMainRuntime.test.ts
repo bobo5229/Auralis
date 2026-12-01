@@ -137,8 +137,16 @@ const methods = {
     'scheduleStartupMaintenance',
     'runAfterScanGarbageCollection',
     'shutdown',
+    'resumeAfterFailedShutdown',
   ],
-  LibraryScanService: ['setScanLifecycleHooks', 'setRootChangeHooks', 'shutdown'],
+  LibraryScanService: [
+    'setScanLifecycleHooks',
+    'setRootChangeHooks',
+    'startScan',
+    'shutdown',
+    'resumeAfterFailedShutdown',
+    'isScanActive',
+  ],
   MetadataWatchService: [
     'start',
     'enqueueRestoredPaths',
@@ -153,9 +161,16 @@ const methods = {
     'resumeLegacyLyricsRecovery',
     'shutdown',
     'refreshTrack',
+    'resumeAfterFailedShutdown',
   ],
-  LibraryService: ['dispose', 'getTracks'],
-  NativePlaybackService: ['getSpectrumSource', 'command', 'dispose'],
+  LibraryService: ['dispose', 'getTracks', 'resumeAfterFailedShutdown'],
+  NativePlaybackService: [
+    'getSpectrumSource',
+    'command',
+    'dispose',
+    'shutdown',
+    'resumeAfterFailedShutdown',
+  ],
   PlaybackSpectrumService: ['subscribe', 'syncNative', 'dispose'],
   PlaybackResourceService: ['resolveTrack', 'getAudioUrl'],
   PlaylistService: ['create'],
@@ -192,22 +207,31 @@ function makeWindow(id = 1, registered = true) {
       ...args,
     )
   }
-  sender.send.mockImplementation((channel: string) => {
+  sender.send.mockImplementation((channel: string, payload: { attempt: number }) => {
     if (channel === ipcChannels.app.prepareShutdown) {
       fixture.history.push('renderer.prepare')
-      invoke(ipcChannels.app.shutdownReady, { ok: true })
+      invoke(ipcChannels.app.shutdownReady, { ...payload, ok: true })
     }
   })
   return { sender, window, invoke }
 }
-function start(admission = new DatabaseWriteAdmission()) {
+function createRuntime(
+  admission = new DatabaseWriteAdmission(),
+  onFileMissing = vi.fn(async () => {}),
+) {
   return createMainRuntime(
     { name: 'isolated.sqlite' } as Database.Database,
     'isolated-artwork',
     {} as Parameters<typeof createMainRuntime>[2],
     admission,
-    vi.fn(async () => {}),
+    onFileMissing,
   )
+}
+async function start(admission = new DatabaseWriteAdmission()) {
+  const runtime = createRuntime(admission)
+  runtime.startRecovery()
+  await runtime.libraryReady
+  return runtime
 }
 beforeEach(() => {
   vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173/')
@@ -245,14 +269,12 @@ afterEach(() => {
 })
 
 describe('main runtime and IPC integration', () => {
-  it('waits for recovery before starting writers and exposes every invoke channel once', async () => {
+  it('serves the first window while disk recovery is pending and holds conflicting file operations', async () => {
     const recovery = deferred()
     fixture.recovery.mockReturnValueOnce(recovery.promise)
-    const pending = start()
-    expect(fixture.handlers.size).toBe(0)
-    expect(service('MetadataWatchService').start).not.toHaveBeenCalled()
-    recovery.resolve()
-    const runtime = await pending
+    const onMissing = vi.fn(async () => {})
+    const runtime = createRuntime(new DatabaseWriteAdmission(), onMissing)
+    expect(fixture.recovery).not.toHaveBeenCalled()
     expect([...fixture.handlers.keys()].sort()).toEqual(
       Object.keys(domainIpcPayloadPolicies).sort(),
     )
@@ -264,6 +286,32 @@ describe('main runtime and IPC integration', () => {
       ipcChannels.playback.acquireReadLease,
       ipcChannels.playback.releaseReadLease,
     ])
+    runtime.startRecovery()
+    const renderer = makeWindow()
+    service('LibraryService').getTracks.mockReturnValue(['cached track'])
+    expect(renderer.invoke(ipcChannels.app.getInfo)).toMatchObject({ name: 'Auralis' })
+    expect(renderer.invoke(ipcChannels.library.getTracks)).toEqual(['cached track'])
+    const scan = renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+    const refresh = renderer.invoke(ipcChannels.metadata.refreshTrack, { trackId: 2 })
+    const missing = runtime.confirmFileMissing(2, 'restored.flac')
+    const pendingFileRecovery = runtime.pendingFileRecovery()
+    expect(pendingFileRecovery).toBeInstanceOf(Promise)
+    expect(fixture.argumentsByService.PlaybackResourceService[0]).toMatchObject({
+      onFileMissing: runtime.confirmFileMissing,
+      pendingFileRecovery: runtime.pendingFileRecovery,
+    })
+    await Promise.resolve()
+    expect(service('MetadataWatchService').start).not.toHaveBeenCalled()
+    expect(service('LibraryScanService').startScan).not.toHaveBeenCalled()
+    expect(service('MetadataRefreshService').refreshTrack).not.toHaveBeenCalled()
+    expect(onMissing).not.toHaveBeenCalled()
+    recovery.resolve()
+    await Promise.all([scan, refresh, missing])
+    await expect(pendingFileRecovery).resolves.toBe(true)
+    expect(runtime.pendingFileRecovery()).toBeUndefined()
+    expect(service('LibraryScanService').startScan).toHaveBeenCalledWith(1)
+    expect(service('MetadataRefreshService').refreshTrack).toHaveBeenCalledWith(2)
+    expect(onMissing).toHaveBeenCalledOnce()
     expect(service('MetadataWatchService').enqueueRestoredPaths).toHaveBeenCalledWith([
       'restored.flac',
     ])
@@ -276,11 +324,62 @@ describe('main runtime and IPC integration', () => {
     await runtime.shutdown()
   })
 
-  it('does not start services or register IPC after recovery fails', async () => {
+  it('reports a recovery failure without starting disk writers', async () => {
     fixture.recovery.mockRejectedValueOnce(new Error('recovery failed'))
     await expect(start()).rejects.toThrow('recovery failed')
-    expect(fixture.handlers.size).toBe(0)
     expect(service('MetadataWatchService').start).not.toHaveBeenCalled()
+  })
+
+  it('drains an in-flight restore on quit without starting deferred work', async () => {
+    const recovery = deferred()
+    const aborted = deferred()
+    fixture.recovery.mockImplementationOnce((...args: unknown[]) => {
+      ;(args[3] as AbortSignal).addEventListener('abort', () => aborted.resolve(), { once: true })
+      return recovery.promise
+    })
+    const runtime = createRuntime()
+    const renderer = makeWindow()
+    runtime.startRecovery()
+    await Promise.resolve()
+    const scan = renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+    let closed = false
+    const closing = runtime.shutdown().then(() => {
+      closed = true
+    })
+    await aborted.promise
+    expect(closed).toBe(false)
+    recovery.resolve()
+    await expect(scan).rejects.toThrow('shutting down')
+    await closing
+    expect(service('LibraryScanService').startScan).not.toHaveBeenCalled()
+    expect(service('MetadataWatchService').start).not.toHaveBeenCalled()
+  })
+
+  it('retries interrupted startup recovery before opening file writes after a later shutdown failure', async () => {
+    fixture.recovery.mockImplementationOnce(
+      (...args: unknown[]) =>
+        new Promise<void>((resolve) => {
+          const signal = args[3] as AbortSignal
+          signal.addEventListener('abort', () => resolve(), { once: true })
+        }),
+    )
+    const restarted = deferred()
+    fixture.recovery.mockReturnValueOnce(restarted.promise)
+    const runtime = createRuntime()
+    const renderer = makeWindow()
+    runtime.startRecovery()
+    await Promise.resolve()
+    service('LibraryService').dispose.mockRejectedValueOnce(new Error('catalog busy'))
+    await expect(runtime.shutdown()).rejects.toThrow('catalog busy')
+    const scan = renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+    expect(fixture.recovery).toHaveBeenCalledTimes(2)
+    expect(service('MetadataWatchService').start).not.toHaveBeenCalled()
+    expect(service('LibraryScanService').startScan).not.toHaveBeenCalled()
+    restarted.resolve()
+    await scan
+    expect(service('LibraryScanService').startScan).toHaveBeenCalledOnce()
+    expect(service('MetadataWatchService').start).toHaveBeenCalledOnce()
+    await runtime.shutdown()
   })
 
   it('preserves scan and root-change pause/resume ordering and defers cache collection', async () => {
@@ -423,7 +522,7 @@ describe('main runtime and IPC integration', () => {
     await runtime.shutdown()
   })
 
-  it('keeps read leases owned by their renderer and releases them before waiting for IPC', async () => {
+  it('keeps renderer-owned leases until storage closes after in-flight IPC', async () => {
     const admission = new DatabaseWriteAdmission()
     const runtime = await start(admission)
     const renderer = makeWindow()
@@ -444,13 +543,14 @@ describe('main runtime and IPC integration', () => {
     service('LibraryService').getTracks.mockReturnValueOnce(read.promise)
     const pending = renderer.invoke(ipcChannels.library.getTracks)
     const stopping = runtime.shutdown()
-    await vi.waitFor(() =>
-      expect(options.coordinator.isReadLeaseForTrack(lease.leaseId, 4, path)).toBe(false),
-    )
+    await vi.waitFor(() => expect(service('LibraryScanService').shutdown).toHaveBeenCalled())
+    expect(options.coordinator.isReadLeaseForTrack(lease.leaseId, 4, path)).toBe(true)
     expect(service('LibraryService').dispose).not.toHaveBeenCalled()
     read.resolve()
     await pending
     await stopping
+    runtime.finishShutdown()
+    expect(options.coordinator.isReadLeaseForTrack(lease.leaseId, 4, path)).toBe(false)
   })
 
   it('waits for producers and pending IPC before disposing services and closing admission', async () => {
@@ -460,22 +560,23 @@ describe('main runtime and IPC integration', () => {
     const renderer = makeWindow()
     const producer = deferred()
     const read = deferred<string[]>()
-    service('MetadataWatchService').stop.mockReturnValueOnce(producer.promise)
+    service('MetadataWatchService').pauseFlush.mockReturnValueOnce(producer.promise)
     service('LibraryService').getTracks.mockReturnValueOnce(read.promise)
     const pendingRead = renderer.invoke(ipcChannels.library.getTracks)
     const stopping = runtime.shutdown()
-    await Promise.resolve()
-    expect(renderer.sender.send).not.toHaveBeenCalled()
+    expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.prepareShutdown, {
+      attempt: 1,
+    })
+    await vi.waitFor(() => expect(service('MetadataWatchService').pauseFlush).toHaveBeenCalled())
+    expect(service('LibraryService').dispose).not.toHaveBeenCalled()
     producer.resolve()
-    await vi.waitFor(() =>
-      expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.prepareShutdown),
-    )
+    await vi.waitFor(() => expect(service('LibraryScanService').shutdown).toHaveBeenCalled())
     expect(service('LibraryService').dispose).not.toHaveBeenCalled()
     expect(stopAccepting).not.toHaveBeenCalled()
     read.resolve(['complete'])
     await expect(pendingRead).resolves.toEqual(['complete'])
     await stopping
-    expect(service('NativePlaybackService').dispose).toHaveBeenCalledOnce()
+    expect(service('NativePlaybackService').shutdown).toHaveBeenCalledOnce()
     expect(service('PlaybackSpectrumService').dispose).toHaveBeenCalledOnce()
     expect(stopAccepting).toHaveBeenCalledOnce()
     expect(() => renderer.invoke(ipcChannels.app.getInfo)).toThrow('shutting down')
@@ -485,46 +586,77 @@ describe('main runtime and IPC integration', () => {
   it('keeps IPC available when a producer fails and allows shutdown retry', async () => {
     const runtime = await start()
     const renderer = makeWindow()
-    service('MetadataWatchService').stop.mockRejectedValueOnce(new Error('writer busy'))
+    service('MetadataWatchService').pauseFlush.mockRejectedValueOnce(new Error('writer busy'))
     await expect(runtime.shutdown()).rejects.toThrow('Unable to stop library writers')
-    expect(renderer.sender.send).not.toHaveBeenCalled()
-    expect(service('NativePlaybackService').dispose).not.toHaveBeenCalled()
+    expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.shutdownCancelled, {
+      attempt: 1,
+    })
+    expect(service('NativePlaybackService').shutdown).not.toHaveBeenCalled()
     expect(renderer.invoke(ipcChannels.app.getInfo)).toMatchObject({ name: 'Auralis' })
+    await renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+    expect(service('LibraryScanService').startScan).toHaveBeenCalledWith(1)
     await runtime.shutdown()
-    expect(service('MetadataWatchService').stop).toHaveBeenCalledTimes(2)
+    expect(service('MetadataWatchService').pauseFlush).toHaveBeenCalledTimes(2)
   })
 
   it('does not dispose services after a renderer refuses to drain and retries the barrier', async () => {
     const runtime = await start()
     const renderer = makeWindow()
-    renderer.sender.send.mockImplementationOnce(() =>
-      renderer.invoke(ipcChannels.app.shutdownReady, { ok: false }),
+    renderer.sender.send.mockImplementationOnce((_channel, payload) =>
+      renderer.invoke(ipcChannels.app.shutdownReady, { ...payload, ok: false }),
     )
     await expect(runtime.shutdown()).rejects.toThrow('Renderer did not finish shutdown')
+    expect(service('MetadataWatchService').stop).not.toHaveBeenCalled()
+    expect(service('LibraryScanService').shutdown).not.toHaveBeenCalled()
     expect(service('LibraryService').dispose).not.toHaveBeenCalled()
     expect(renderer.invoke(ipcChannels.app.getInfo)).toMatchObject({ name: 'Auralis' })
+    await renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+    expect(service('LibraryScanService').startScan).toHaveBeenCalledWith(1)
     await runtime.shutdown()
-    expect(renderer.sender.send).toHaveBeenCalledTimes(2)
+    expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.prepareShutdown, {
+      attempt: 2,
+    })
   })
 
-  it('collects disposal failures, leaves admission open and reuses the renderer acknowledgement on retry', async () => {
-    const admission = new DatabaseWriteAdmission()
-    const stopAccepting = vi.spyOn(admission, 'stopAccepting')
-    const runtime = await start(admission)
-    const renderer = makeWindow()
-    const errors = [new Error('library'), new Error('spectrum'), new Error('native')]
-    service('LibraryService').dispose.mockImplementationOnce(() => {
-      throw errors[0]
-    })
-    service('PlaybackSpectrumService').dispose.mockRejectedValueOnce(errors[1])
-    service('NativePlaybackService').dispose.mockRejectedValueOnce(errors[2])
-    await expect(runtime.shutdown()).rejects.toMatchObject({
-      message: 'Service shutdown failed',
-      errors,
-    })
-    expect(stopAccepting).not.toHaveBeenCalled()
-    await runtime.shutdown()
-    expect(renderer.sender.send).toHaveBeenCalledTimes(1)
-    expect(stopAccepting).toHaveBeenCalledOnce()
-  })
+  it.each(['catalog', 'spectrum', 'native'] as const)(
+    'restores IPC, retains renderer leases and drains new playback after a %s disposal failure',
+    async (stage) => {
+      const admission = new DatabaseWriteAdmission()
+      const stopAccepting = vi.spyOn(admission, 'stopAccepting')
+      const runtime = await start(admission)
+      const renderer = makeWindow()
+      const disposals = {
+        catalog: service('LibraryService').dispose,
+        spectrum: service('PlaybackSpectrumService').dispose,
+        native: service('NativePlaybackService').shutdown,
+      }
+      disposals[stage].mockRejectedValueOnce(new Error(stage))
+      const lease = (await renderer.invoke(ipcChannels.playback.acquireReadLease, {
+        trackId: 4,
+      })) as { leaseId: string }
+      const { coordinator } = fixture.argumentsByService.NativePlaybackService[0] as {
+        coordinator: { isReadLeaseForTrack(id: string, trackId: number, path: string): boolean }
+      }
+      await expect(runtime.shutdown()).rejects.toThrow(stage)
+      expect(stopAccepting).not.toHaveBeenCalled()
+      expect(renderer.invoke(ipcChannels.app.getInfo)).toMatchObject({ name: 'Auralis' })
+      expect(coordinator.isReadLeaseForTrack(lease.leaseId, 4, 'D:/isolated-music/song.flac')).toBe(
+        true,
+      )
+      if (stage !== 'native') expect(disposals.native).not.toHaveBeenCalled()
+      renderer.invoke(ipcChannels.playback.releaseReadLease, lease)
+      const writer = await admission.acquireExclusive()
+      writer.release()
+      await renderer.invoke(ipcChannels.library.startScan, { rootId: 1 })
+      expect(service('LibraryScanService').startScan).toHaveBeenCalledWith(1)
+      expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.shutdownCancelled, {
+        attempt: 1,
+      })
+      await runtime.shutdown()
+      expect(renderer.sender.send).toHaveBeenCalledWith(ipcChannels.app.prepareShutdown, {
+        attempt: 2,
+      })
+      expect(stopAccepting).toHaveBeenCalledOnce()
+    },
+  )
 })

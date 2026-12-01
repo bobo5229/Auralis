@@ -8,6 +8,7 @@ import type { LibraryScanEvents } from './libraryScanEvents'
 import {
   SCAN_SETTLEMENT_ACTIVE,
   SCAN_SETTLEMENT_CANCEL,
+  SCAN_SETTLEMENT_PROGRESS_INDEX,
   type ScanSettlementEvent,
   type ScanSettlementInput,
   type ScanSettlementReply,
@@ -68,7 +69,7 @@ export class LibraryScanSettlementHost {
       return Promise.reject(new Error('Scan settlement requires a file database'))
     const active: ActiveSettlement = {
       jobId,
-      state: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
+      state: new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT),
       worker: null,
       exited: false,
       lease: null,
@@ -128,6 +129,10 @@ export class LibraryScanSettlementHost {
     return this.active && !this.active.running ? this.wait(this.active.jobId) : null
   }
 
+  resumeAfterFailedShutdown(): void {
+    this.stopping = false
+  }
+
   async shutdown(): Promise<void> {
     this.stopping = true
     const active = this.active
@@ -155,14 +160,22 @@ export class LibraryScanSettlementHost {
     active.worker = worker
     return new Promise((resolve, reject) => {
       let finished = false
+      const state = new Int32Array(active.state)
+      let observedProgress = 0
       const finish = () => {
         if (!finished) {
           finished = true
-          clearTimeout(timer)
+          clearInterval(timer)
           resolve()
         }
       }
-      const timer = setTimeout(() => {
+      const timer = setInterval(() => {
+        const progress = Atomics.load(state, SCAN_SETTLEMENT_PROGRESS_INDEX)
+        if (progress !== observedProgress) {
+          observedProgress = progress
+          return
+        }
+        clearInterval(timer)
         active.error = 'Scan settlement worker timed out'
         // Termination rejection leaves the lease and worker owned for an explicit retry.
         void worker.terminate().then(
@@ -171,7 +184,6 @@ export class LibraryScanSettlementHost {
             finish()
           },
           (error) => {
-            clearTimeout(timer)
             if (!finished) {
               finished = true
               reject(error)
